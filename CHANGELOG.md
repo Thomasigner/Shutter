@@ -1,0 +1,39 @@
+# Changelog
+
+## 1.0.0 — December 18, 2026
+
+The first release of Shutter.
+
+### Instant replay
+- Rolling replay buffer, 30 seconds to 10 minutes, kept in memory and written to disk only when
+  you save.
+- Save the last 30, 60, 90 or 120 seconds, or the entire buffer, from the menu bar, the main
+  window, or a global shortcut.
+- 1080p and 1440p capture at 30 or 60 fps, hardware-encoded H.264 or HEVC, with Standard and High
+  quality.
+- System audio and microphone capture, each optional, with microphone input selection and volume.
+- Capture a display, a single app, or a single window.
+- Saving runs alongside the buffer; consecutive saves produce separate, complete clips.
+- Automatic recovery from display changes, closed windows, sleep and wake, screen sleep, capture
+  errors and permission changes.
+
+### Library
+- Clip grid with thumbnails, duration, resolution, frame rate and date.
+- Built-in player.
+- Rename (the file is renamed too), favorite, search, sort and multi-select.
+- Show in Finder, share, save a copy, and move to Trash.
+- Optional storage limit that moves the oldest clips to the Trash, never touching favorites.
+
+### Editor
+- Timeline with thumbnail strip, playhead, frame stepping and keyboard shortcuts.
+- Trim, split and remove sections; remaining sections are joined on export.
+- Crop with aspect presets or exact pixel sizes.
+- Text overlays with font, size, color, alignment, shadow, position and timing.
+- Export to original, 1080p or 1440p as H.264 or HEVC; exports can be added to the library.
+- Non-destructive: edits are saved with the clip and the original is never modified.
+
+### App
+- Menu bar item with status icon and popover.
+- Configurable global shortcuts with conflict detection.
+- Guided first-run setup for Screen Recording and microphone access.
+- Settings for launch at login, Dock icon, save feedback, storage, export defaults and permissions.

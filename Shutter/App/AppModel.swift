@@ -1,0 +1,310 @@
+import AppKit
+import AVFoundation
+import CoreMedia
+import Observation
+
+enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
+    case general, shortcuts, storage, export, permissions, about
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .shortcuts: "Shortcuts"
+        case .storage: "Storage"
+        case .export: "Export"
+        case .permissions: "Permissions"
+        case .about: "About"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .shortcuts: "command"
+        case .storage: "internaldrive"
+        case .export: "square.and.arrow.up"
+        case .permissions: "lock.shield"
+        case .about: "info.circle"
+        }
+    }
+}
+
+enum SidebarItem: Hashable {
+    case allClips
+    case favorites
+    case editor
+    case recording
+    case settings(SettingsPane)
+}
+
+@MainActor
+@Observable
+final class NavigationModel {
+    var selection: SidebarItem? = .allClips
+    var editingClipID: UUID?
+    var playingClipID: UUID?
+
+    func edit(_ id: UUID) {
+        playingClipID = nil
+        editingClipID = id
+        selection = .editor
+    }
+}
+
+/// Composition root: owns every service and wires them together. Views get it from the environment.
+@MainActor
+@Observable
+final class AppModel {
+    let settings: SettingsStore
+    let status = RecorderStatus()
+    let store: ClipStore
+    let library: ClipLibrary
+    let storage: StorageMonitor
+    let permissions = PermissionManager()
+    let hotkeys = HotkeyManager()
+    let navigation = NavigationModel()
+    @ObservationIgnored let recorder: ReplayRecorder
+
+    var availableSources = AvailableSources()
+    var microphones: [MicrophoneOption] = []
+
+    @ObservationIgnored var openWindow: ((SidebarItem?) -> Void)?
+    @ObservationIgnored var showHUD: ((HUDMessage) -> Void)?
+    @ObservationIgnored var onDockPolicyChange: (() -> Void)?
+    @ObservationIgnored private var statsTimer: Timer?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var displayChangeTask: Task<Void, Never>?
+
+    init(settings: SettingsStore = SettingsStore(), supportDirectory: URL = ClipLibrary.defaultSupportDirectory()) {
+        self.settings = settings
+        store = ClipStore(directory: supportDirectory)
+        library = ClipLibrary(store: store, settings: settings, supportDirectory: supportDirectory)
+        storage = StorageMonitor(store: store, settings: settings)
+
+        let status = status
+        recorder = ReplayRecorder(settings: settings.recording) { event in
+            Task { @MainActor in status.apply(event) }
+        }
+    }
+
+    // MARK: Launch
+
+    func launch() {
+        hotkeys.onAction = { [weak self] in self?.perform($0) }
+        hotkeys.apply(settings.hotkeys)
+
+        settings.onHotkeysChange = { [weak self] in self?.hotkeys.apply($0) }
+        settings.onRecordingChange = { [weak self] _, new in
+            guard let self else { return }
+            Task { await self.recorder.update(settings: new) }
+        }
+        settings.onAppChange = { [weak self] old, new in
+            if old.clipsDirectoryPath != new.clipsDirectoryPath { self?.storage.refresh() }
+            if old.dockIcon != new.dockIcon { self?.onDockPolicyChange?() }
+        }
+
+        permissions.onChange = { [weak self] in
+            guard let self else { return }
+            Task { await self.recorder.permissionsChanged() }
+            if self.permissions.screenRecording { Task { await self.refreshSources() } }
+        }
+        permissions.startMonitoring()
+
+        observeSystem()
+        startStatsTimer()
+        storage.refresh()
+        Task { await refreshSources() }
+
+        if settings.recording.startOnLaunch && settings.app.hasCompletedOnboarding {
+            Task { await recorder.start() }
+        }
+    }
+
+    func shutdown() async {
+        statsTimer?.invalidate()
+        await recorder.shutdown()
+    }
+
+    // MARK: Actions
+
+    func perform(_ action: HotkeyAction) {
+        switch action {
+        case .saveReplay: saveReplay()
+        case .toggleRecording: toggleRecording()
+        case .openShutter: openWindow?(nil)
+        case .openLibrary: openWindow?(.allClips)
+        }
+    }
+
+    func toggleRecording() {
+        Task { await recorder.toggle() }
+    }
+
+    func startRecording() {
+        Task { await recorder.start() }
+    }
+
+    func stopRecording() {
+        Task { await recorder.stop() }
+    }
+
+    /// Saves the last `seconds` (default: the configured clip length). The cut point is taken now,
+    /// before any async work, so the clip ends exactly when the shortcut was pressed.
+    func saveReplay(seconds: Int? = nil) {
+        let requestedAt = CMClockGetTime(CMClockGetHostTimeClock())
+        let length = min(seconds ?? settings.recording.effectiveClipSeconds, settings.recording.bufferSeconds)
+        let url = library.newClipURL()
+        let sourceName = status.sourceDescription
+
+        guard status.isBuffering else {
+            let message = status.state == .permissionDenied
+                ? "Shutter needs Screen Recording access before it can save replays."
+                : "The replay buffer isn't running."
+            fail(message)
+            return
+        }
+
+        if settings.app.notifyOnSave {
+            showHUD?(HUDMessage(kind: .saving, title: "Saving Clip…",
+                                detail: "Last \(Format.bufferLength(min(length, Int(status.stats.seconds.rounded(.up)))))", clipID: nil))
+        }
+
+        Task {
+            do {
+                let written = try await recorder.save(seconds: length, requestedAt: requestedAt, to: url)
+                let clip = await library.addClip(file: written.url, duration: written.duration,
+                                                 width: written.width, height: written.height,
+                                                 frameRate: written.frameRate, bytes: written.bytes,
+                                                 sourceName: sourceName.isEmpty ? nil : sourceName)
+                status.lastSaved = Date()
+                status.lastError = nil
+                if settings.app.playSoundOnSave { NSSound(named: "Pop")?.play() }
+                if settings.app.notifyOnSave {
+                    showHUD?(HUDMessage(kind: .saved, title: "Clip Saved",
+                                        detail: "\(Format.duration(clip.duration)) · \(clip.shortResolutionLabel)", clipID: clip.id))
+                }
+                applyCleanupPolicy()
+                storage.refresh()
+            } catch {
+                fail((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+        }
+    }
+
+    private func fail(_ message: String) {
+        status.lastError = message
+        Log.app.error("Save failed: \(message, privacy: .public)")
+        NSSound.beep()
+        showHUD?(HUDMessage(kind: .error, title: "Couldn't Save Clip", detail: message, clipID: nil))
+    }
+
+    /// Runs the user's storage limit, if enabled. Files go to the Trash and the user is told.
+    func applyCleanupPolicy() {
+        let victims = storage.cleanupCandidates()
+        guard !victims.isEmpty else { return }
+        let failed = library.delete(Set(victims.map(\.id)))
+        let moved = victims.count - failed.count
+        Log.library.notice("Storage limit: moved \(moved) clips to the Trash")
+        if moved > 0 {
+            showHUD?(HUDMessage(kind: .info, title: "Storage Limit Reached",
+                                detail: "Moved \(moved) oldest \(moved == 1 ? "clip" : "clips") to the Trash.", clipID: nil))
+        }
+    }
+
+    func completeOnboarding() {
+        settings.app.hasCompletedOnboarding = true
+        if settings.recording.startOnLaunch {
+            startRecording()
+        }
+    }
+
+    func refreshSources() async {
+        guard permissions.screenRecording else { return }
+        do {
+            availableSources = try await CaptureSources.available()
+        } catch {
+            Log.capture.error("Listing sources failed: \(error.localizedDescription, privacy: .public)")
+        }
+        microphones = MicrophoneOption.all()
+    }
+
+    // MARK: System events
+
+    private func observeSystem() {
+        let ws = NSWorkspace.shared.notificationCenter
+        observers.append(ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Log.app.info("System will sleep")
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.recorder.systemWillSleep() }
+            }
+        })
+        observers.append(ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Log.app.info("System did wake")
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.recorder.systemDidWake() }
+            }
+        })
+        observers.append(ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Log.app.info("Displays did sleep")
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.recorder.displaysDidSleep() }
+            }
+        })
+        observers.append(ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Log.app.info("Displays did wake")
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Task { await self.recorder.displaysDidWake() }
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        })
+    }
+
+    private func screensChanged() {
+        // Debounced: plugging in a display fires several notifications in a row.
+        displayChangeTask?.cancel()
+        displayChangeTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            Log.app.info("Display configuration changed")
+            await recorder.displaysChanged()
+            await refreshSources()
+        }
+    }
+
+    private func startStatsTimer() {
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateStats() }
+        }
+    }
+
+    @ObservationIgnored private var statsTick = 0
+
+    private func updateStats() {
+        guard status.isBuffering else { return }
+        let levels = recorder.meters.levels
+        status.systemLevel = levels.system
+        status.microphoneLevel = levels.microphone
+        statsTick += 1
+        if statsTick % 4 == 0 {
+            status.stats = recorder.buffer.stats
+        }
+    }
+}
+
+struct MicrophoneOption: Identifiable, Hashable {
+    let id: String
+    let name: String
+
+    static func all() -> [MicrophoneOption] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
+            .devices.map { MicrophoneOption(id: $0.uniqueID, name: $0.localizedName) }
+    }
+}
