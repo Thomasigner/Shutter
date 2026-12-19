@@ -8,6 +8,8 @@ enum VideoExporter {
 
     static func export(source url: URL, project: EditProject, settings: ExportSettings, to destination: URL,
                        stems: [AudioTrack]? = nil, progress: @escaping @Sendable (Double) -> Void) async throws {
+        Activity.exports.begin()
+        defer { Activity.exports.end() }
         guard destination.standardizedFileURL.resolvingSymlinksInPath() != url.standardizedFileURL.resolvingSymlinksInPath() else {
             throw ShutterError.exportFailed("the export can't replace the original clip")
         }

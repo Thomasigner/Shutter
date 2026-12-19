@@ -54,6 +54,8 @@ private struct GeneralSettings: View {
                     Text("For example “Hollow Knight 2026-12-18 at 21.42.10” instead of “Replay …”.")
                 }
             }
+
+            UpdateSettingsSection()
         }
     }
 

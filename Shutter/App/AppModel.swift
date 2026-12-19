@@ -113,6 +113,9 @@ final class AppModel {
         }
         games.onChange = { [weak self] _ in self?.gamesChanged() }
         games.start()
+        Updater.shared.start(settings: settings) { [weak self] in
+            (self?.status.isSaving ?? false) || Activity.exports.isActive
+        }
 
         permissions.onChange = { [weak self] in
             guard let self else { return }
