@@ -210,6 +210,10 @@ struct LibraryView: View {
         Divider()
         Button("Show in Finder") { model.library.reveal(targets) }
         ShareLink("Share…", items: targets.compactMap { model.store.clip($0)?.url })
+        ForEach(SharePreset.allCases) { preset in
+            Button("Copy for \(preset.name)") { model.share(clip, as: preset) }
+                .disabled(targets.count > 1 || model.sharer.isBusy)
+        }
         Button("Save a Copy…") { saveCopy(clip) }
             .disabled(targets.count > 1)
         Divider()

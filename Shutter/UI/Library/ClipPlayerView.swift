@@ -38,7 +38,14 @@ struct ClipPlayerView: View {
                     Label("Show in Finder", systemImage: "folder")
                 }
                 .help("Show in Finder")
-                ShareLink(item: clip.url) {
+                Menu {
+                    ForEach(SharePreset.allCases) { preset in
+                        Button("Copy for \(preset.name)") { model.share(clip, as: preset) }
+                            .disabled(model.sharer.isBusy)
+                    }
+                    Divider()
+                    ShareLink("Share…", item: clip.url)
+                } label: {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
                 .help("Share")
