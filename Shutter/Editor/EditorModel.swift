@@ -72,8 +72,14 @@ final class EditorModel {
     @ObservationIgnored private var builtAudioTracks: [(id: CMPersistentTrackID, stem: AudioTrack?)] = []
     @ObservationIgnored private var unmutedVolumes: [AudioTrack?: Double] = [:]
     @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var undoStack: [EditProject] = []
-    @ObservationIgnored private var redoStack: [EditProject] = []
+    /// Markers live on the clip rather than in the project, but undo treats them as part of the edit.
+    private struct Snapshot {
+        var project: EditProject
+        var markers: [Double]
+    }
+
+    @ObservationIgnored private var undoStack: [Snapshot] = []
+    @ObservationIgnored private var redoStack: [Snapshot] = []
     @ObservationIgnored private var lastCoalesceKey: String?
     @ObservationIgnored private var lastCoalesceTime = Date.distantPast
     @ObservationIgnored private var dragOrigin: EditProject?
@@ -149,11 +155,7 @@ final class EditorModel {
         if dragOrigin == nil {
             let now = Date()
             let merge = key != nil && key == lastCoalesceKey && now.timeIntervalSince(lastCoalesceTime) < 1.5
-            if !merge {
-                undoStack.append(project)
-                if undoStack.count > 100 { undoStack.removeFirst() }
-                redoStack.removeAll()
-            }
+            if !merge { pushUndo() }
             lastCoalesceKey = key
             lastCoalesceTime = now
         }
@@ -171,7 +173,7 @@ final class EditorModel {
         dragOrigin = nil
         scrubImage = nil
         if origin != project {
-            undoStack.append(origin)
+            undoStack.append(Snapshot(project: origin, markers: markers))
             redoStack.removeAll()
             updateUndoState()
         }
@@ -180,16 +182,26 @@ final class EditorModel {
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
-        redoStack.append(project)
-        lastCoalesceKey = nil
-        commit(previous)
+        redoStack.append(Snapshot(project: project, markers: markers))
+        restore(previous)
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(project)
+        undoStack.append(Snapshot(project: project, markers: markers))
+        restore(next)
+    }
+
+    private func pushUndo() {
+        undoStack.append(Snapshot(project: project, markers: markers))
+        if undoStack.count > 100 { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+
+    private func restore(_ snapshot: Snapshot) {
         lastCoalesceKey = nil
-        commit(next)
+        if snapshot.markers != markers { setMarkers(snapshot.markers) }
+        commit(snapshot.project)
     }
 
     private func commit(_ next: EditProject) {
@@ -324,11 +336,18 @@ final class EditorModel {
     func addMarker() {
         let s = currentSource
         guard !markers.contains(where: { abs($0 - s) < 0.05 }) else { return }
+        pushUndo()
+        lastCoalesceKey = nil
         setMarkers(markers + [s])
+        updateUndoState()
     }
 
     func removeMarker(_ t: Double) {
+        guard markers.contains(t) else { return }
+        pushUndo()
+        lastCoalesceKey = nil
         setMarkers(markers.filter { $0 != t })
+        updateUndoState()
     }
 
     func jumpToMarker(forward: Bool) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 — December 2026
+
+### Fixed
+- Undo and Redo in the editor now include adding and removing markers.
+- Release notes in the update window no longer show formatting tags.
+
+
 ## 1.1.0 — December 2026
 
 ### New

@@ -173,3 +173,45 @@ struct EditProjectTests {
         #expect(p.marker(in: [], from: 2, forward: false) == nil)
     }
 }
+
+@MainActor
+@Suite("Editor undo")
+struct EditorUndoTests {
+    func makeEditor(markers: [Double]) -> (EditorModel, () -> [[Double]]) {
+        var clip = Clip(id: UUID(), name: "Test", filePath: "/nonexistent.mp4", thumbnailPath: nil, createdAt: Date(),
+                        duration: 10, width: 1920, height: 1080, frameRate: 60, fileSize: 0)
+        clip.markers = markers
+        let editor = EditorModel(clip: clip)
+        var saved: [[Double]] = []
+        editor.persistMarkers = { saved.append($0) }
+        return (editor, { saved })
+    }
+
+    @Test func markerChangesUndoAndRedo() {
+        let (editor, saved) = makeEditor(markers: [2, 5])
+        editor.addMarker()
+        #expect(editor.markers == [0, 2, 5])
+        #expect(editor.canUndo)
+        editor.undo()
+        #expect(editor.markers == [2, 5])
+        editor.redo()
+        #expect(editor.markers == [0, 2, 5])
+        editor.removeMarker(2)
+        #expect(editor.markers == [0, 5])
+        editor.undo()
+        #expect(editor.markers == [0, 2, 5])
+        #expect(saved().last == [0, 2, 5], "undo is saved to the clip too")
+    }
+
+    @Test func markersAndEditsShareOneHistory() {
+        let (editor, _) = makeEditor(markers: [])
+        editor.setCrop(CropRect(x: 0, y: 0, width: 0.5, height: 0.5))
+        editor.addMarker()
+        editor.undo()
+        #expect(editor.markers.isEmpty)
+        #expect(!editor.project.crop.isFull, "the crop is a separate, earlier step")
+        editor.undo()
+        #expect(editor.project.crop.isFull)
+        #expect(!editor.canUndo)
+    }
+}
