@@ -247,18 +247,23 @@ struct TransportBar: View {
             HStack(spacing: 4) {
                 Button(action: editor.jumpToStart) { Image(systemName: "backward.end.fill") }
                     .help("Go to Start")
+                    .accessibilityLabel("Go to Start")
                 Button { editor.step(frames: -1) } label: { Image(systemName: "chevron.backward") }
                     .help("Previous Frame (←)")
+                    .accessibilityLabel("Previous Frame")
                 Button(action: editor.togglePlay) {
                     Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title3)
                         .frame(width: 28)
                 }
                 .help(editor.isPlaying ? "Pause (Space)" : "Play (Space)")
+                .accessibilityLabel(editor.isPlaying ? "Pause" : "Play")
                 Button { editor.step(frames: 1) } label: { Image(systemName: "chevron.forward") }
                     .help("Next Frame (→)")
+                    .accessibilityLabel("Next Frame")
                 Button(action: editor.jumpToEnd) { Image(systemName: "forward.end.fill") }
                     .help("Go to End")
+                    .accessibilityLabel("Go to End")
             }
             .buttonStyle(.borderless)
             .controlSize(.large)

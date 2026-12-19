@@ -268,7 +268,7 @@ struct RecordingView: View {
 
             Toggle(isOn: micBinding) {
                 Text("Microphone")
-                Text("Mixed into the same audio track as system audio.")
+                Text("Mixed in with system audio, and also kept on its own so you can balance the two in the editor.")
             }
             if settings.recording.captureMicrophone {
                 if !model.permissions.microphoneGranted {

@@ -101,6 +101,8 @@ struct TimelineView: View {
                     .accessibilityElement()
                     .accessibilityLabel("Marker \(i + 1), \(Format.preciseDuration(t))")
                     .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { editor.seek(toSource: t) }
+                    .accessibilityAction(named: "Remove Marker") { editor.removeMarker(t) }
             }
         }
         .frame(width: width, height: markerHeight, alignment: .topLeading)

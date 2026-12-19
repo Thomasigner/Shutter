@@ -136,5 +136,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor @objc func showEditor() { windows?.show(.editor) }
     @MainActor @objc func showRecording() { windows?.show(.recording) }
     @MainActor @objc func saveReplay() { model?.saveReplay() }
+    @MainActor @objc func addMarker() { model?.addMarker() }
     @MainActor @objc func toggleRecording() { model?.toggleRecording() }
 }

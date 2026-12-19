@@ -29,6 +29,7 @@ enum MainMenu {
 
         let file = NSMenu(title: "File")
         file.addItem(item("Save Instant Replay", #selector(AppDelegate.saveReplay), target: target))
+        file.addItem(item("Add Marker", #selector(AppDelegate.addMarker), target: target))
         file.addItem(item("Start or Stop Replay Buffer", #selector(AppDelegate.toggleRecording), target: target))
         file.addItem(.separator())
         file.addItem(item("Close Window", #selector(NSWindow.performClose(_:)), key: "w"))

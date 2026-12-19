@@ -161,6 +161,7 @@ private struct MarkerRow: View {
         .opacity(removed ? 0.5 : 1)
         .contentShape(.rect)
         .onTapGesture { editor.seek(toSource: time) }
+        .accessibilityAction(named: "Go to Marker") { editor.seek(toSource: time) }
         .help(removed ? "This marker is in a part that's been cut" : "Go to marker")
     }
 }
@@ -205,6 +206,10 @@ private struct SegmentRow: View {
         }
         .contentShape(.rect)
         .onTapGesture {
+            editor.selectedSegmentID = segment.id
+            editor.seek(toSource: segment.start)
+        }
+        .accessibilityAction(named: "Select Section") {
             editor.selectedSegmentID = segment.id
             editor.seek(toSource: segment.start)
         }
@@ -327,6 +332,10 @@ private struct TextInspector: View {
                 }
                 .contentShape(.rect)
                 .onTapGesture {
+                    editor.selectedTextID = text.id
+                    if !text.isVisible(atSource: editor.currentSource) { editor.seek(toSource: text.start) }
+                }
+                .accessibilityAction(named: "Select Text") {
                     editor.selectedTextID = text.id
                     if !text.isVisible(atSource: editor.currentSource) { editor.seek(toSource: text.start) }
                 }
