@@ -37,12 +37,16 @@ No Electron, no background services, no account, no uploads. Your recordings nev
 - System audio and microphone, each optional, mixed into one track
 - Record a whole display, a single app, or one window (even when it's covered)
 - Saving never interrupts the buffer, and saving twice in a row gives you two clips
+- Game Mode: buffer only while a game is running, and stop on its own afterwards
+- Drop markers with a shortcut while you play, then jump straight to them in the editor
+- Clips are named after the game or app you were using
 
 **Works the way a utility should**
 - Lives in the menu bar, with a compact popover for status and one-click saving
 - Global shortcuts that work in any app, including fullscreen games, with no extra permissions
 - A small confirmation the moment you save, shown over fullscreen apps too
 - Pauses while your Mac sleeps or the screen turns off, and picks up on its own afterwards
+- Updates itself: new versions are checked daily, verified, and installed with one click
 - Copes with displays being plugged in or removed, closed windows, and permission changes
 
 **Clip library**
@@ -50,6 +54,7 @@ No Electron, no background services, no account, no uploads. Your recordings nev
 - Play clips right in the app
 - Rename, favorite, search and sort; select several at once
 - Show in Finder, share, or save a copy anywhere
+- Copy for Discord (fits your upload limit) or Copy for X (fits the 2:20 limit), ready to paste
 - Deleting moves files to the Trash, so nothing is ever lost by accident
 
 **Editor**
@@ -57,6 +62,7 @@ No Electron, no background services, no account, no uploads. Your recordings nev
 - Trim with drag handles, split at the playhead, and remove the parts you don't want
 - Crop freely or to 16:9, 1:1, 9:16, 4:3 or 21:9, or type exact pixel sizes
 - Text overlays with font, size, color, alignment, shadow, position and timing
+- Separate volume for game audio and your microphone
 - What you see in the preview is exactly what gets exported
 - Export at original size, 1080p or 1440p, as H.264 or HEVC
 - Edits are non-destructive and saved with the clip. The original file is never touched.
@@ -97,14 +103,16 @@ or just press the shortcut from wherever you are.
 | Start or stop the replay buffer | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd> |
 | Open Shutter | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd> |
 | Open the clip library | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>L</kbd> |
+| Add a marker | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd> |
 
 Change any of them in **Settings › Shortcuts**. Shutter tells you if a combination is already
 taken by another action, by macOS, or by another app.
 
 ## Privacy
 
-Shutter has no network code at all. Recordings are kept in memory until you save, then written
-to `~/Movies/Shutter`. Clip details live in `~/Library/Application Support/Shutter`. While
+Recordings never leave your Mac. They're kept in memory until you save, then written to
+`~/Movies/Shutter`. The only network request Shutter makes is a once-a-day check of this
+repository's latest release on GitHub, which you can turn off in **Settings › General**. Clip details live in `~/Library/Application Support/Shutter`. While
 Shutter is buffering, macOS shows its usual screen recording indicator in the menu bar, so you
 always know when capture is on. Turning the buffer off also throws away anything that was
 buffered.
@@ -186,9 +194,17 @@ Shutter/
   Hotkeys/       Global shortcuts
   Permissions/   Screen Recording and microphone access
   MenuBar/       Menu bar item and popover
+  Updates/       Checking, verifying and installing new versions
   UI/            SwiftUI views
 ShutterTests/    Unit and integration tests
 ```
+
+## Releasing
+
+Releases are signed so the built-in updater can trust them. `scripts/release.sh 1.2.0 notes.md`
+builds a Release copy, zips it, signs the zip with the Ed25519 key in
+`~/.config/shutter/update-signing-key`, and publishes `Shutter.zip` and `Shutter.zip.sig` on
+GitHub. Every release needs both files, or the updater won't offer it.
 
 ## Contributing
 

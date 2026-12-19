@@ -121,7 +121,24 @@ Core Image video composition that crops and draws text. **The same composition d
 `AVAssetExportSession` (hardware H.264/HEVC) to a new file. The source clip is opened read-only and
 never written.
 
-## 5. Module map
+## 5. Audio tracks
+
+The first audio track of every clip is the mix of everything captured, so any player plays the
+right thing. When both system audio and the microphone were captured, each is also stored as its
+own track after the mix, marked disabled so players ignore it. The editor and the share presets
+use only those separate tracks (never the mix as well), with a volume for each through an
+`AVAudioMix`, and write a fresh mix.
+
+## 6. Updates
+
+The app asks GitHub for the latest release once a day. A release is offered only if its version
+is newer and it carries both `Shutter.zip` and `Shutter.zip.sig`. Installing downloads both,
+checks the Ed25519 signature against the public key built into the app, unzips, checks the
+bundle identifier and version, moves the running copy to the Trash and the new one into its
+place (putting the old one back if that fails), then relaunches once the old process has exited.
+It waits while a clip is being saved or an export is running.
+
+## 7. Module map
 
 ```
 App/          AppDelegate, AppModel (composition root), WindowManager, MainMenu
@@ -133,6 +150,7 @@ Editor/       EditProject, CompositionBuilder, TextRenderer, VideoExporter
 Hotkeys/      KeyCombo, HotkeyManager, SystemShortcuts
 Permissions/  PermissionManager
 MenuBar/      MenuBarController, MenuBarPopover
+Updates/      AppVersion, UpdateFeed, UpdateInstaller, Updater
 UI/           Main window (sidebar), Library, Player, Editor, Recording, Settings, Onboarding
 ```
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.0 — December 2026
+
+### New
+- **Game Mode.** Shutter can buffer only while you're playing. It recognizes games by their App
+  Store category or by living in a Steam, Epic or GOG library, and you can add or exclude apps
+  yourself. Buffering stops a minute after the last game quits.
+- **Markers.** Press ⌃⌥M while playing to bookmark a moment. Markers are saved with the clip and
+  show on the editor's timeline, where `[` and `]` jump between them and `M` adds more.
+- **Separate game and microphone audio.** Clips that record both now keep each as its own track
+  alongside the normal mix, and the editor has separate volume sliders for them (0–200%, with mute).
+- **Copy for Discord and Copy for X.** One click makes a version that fits the platform, under
+  your Discord upload limit or within X's 2:20, and puts it on the clipboard ready to paste.
+- **Clips named after what you were doing**, like "Hollow Knight 2026-12-18 at 21.42.10".
+- **Automatic updates.** Shutter checks GitHub once a day and can install new versions itself.
+  Every update is signed, and Shutter refuses any download whose signature doesn't match.
+
+### Improved
+- Shutter pauses while the screen is off instead of reporting a capture error, and resumes as
+  soon as it wakes.
+- Long buffers use much less CPU: the cost of buffering audio no longer grows with buffer length.
+
+
 ## 1.0.1 — December 18, 2026
 
 ### Fixed
