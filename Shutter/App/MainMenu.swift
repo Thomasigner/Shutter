@@ -8,6 +8,7 @@ enum MainMenu {
 
         let app = NSMenu(title: "Shutter")
         app.addItem(item("About Shutter", #selector(AppDelegate.showAbout), target: target))
+        app.addItem(item("Check for Updates…", #selector(UpdateMenuTarget.checkForUpdates), target: UpdateMenuTarget.shared))
         app.addItem(.separator())
         app.addItem(item("Settings…", #selector(AppDelegate.showSettings), key: ",", target: target))
         app.addItem(.separator())
@@ -81,5 +82,15 @@ enum MainMenu {
         let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
         item.submenu = submenu
         main.addItem(item)
+    }
+}
+
+/// Menu items hold their target weakly, so this lives for the whole run.
+@MainActor
+private final class UpdateMenuTarget: NSObject {
+    static let shared = UpdateMenuTarget()
+
+    @objc func checkForUpdates() {
+        Updater.shared.checkNow()
     }
 }
