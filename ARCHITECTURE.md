@@ -72,7 +72,7 @@ through it, so two capture sessions can never exist at once and a restart can't 
 | Display added or removed / resolution change | Stream reconfigured. If the chosen display is gone, it falls back to the main display. |
 | Captured window or app closes | Falls back to the display, with a visible notice. |
 | Low disk space | Save refused before writing if free space < estimated clip size + 500 MB; error surfaced in UI and as a notification. |
-| App quit | Stream stopped. In-flight saves are awaited (bounded) before `NSApp` terminates. |
+| App quit | Stream stopped off the main thread and in-flight saves awaited, with a hard 20 s cap so quitting can never hang. Only one copy of Shutter runs at a time; relaunching waits for the old process to exit first. |
 
 ## 2. Global shortcuts
 

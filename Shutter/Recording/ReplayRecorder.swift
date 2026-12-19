@@ -175,11 +175,20 @@ actor ReplayRecorder {
         await reconcile()
         buffer.reset()
         guard let pending = saveChain else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await pending.value }
-            group.addTask { try? await Task.sleep(for: timeout) }
-            await group.next()
-            group.cancelAll()
+        // Not a task group: a group would wait for the save even after the timeout won.
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let once = Once()
+            Task {
+                await pending.value
+                if once.claim() { cont.resume() }
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                if once.claim() {
+                    Log.writer.error("Save still running at quit; not waiting any longer")
+                    cont.resume()
+                }
+            }
         }
     }
 

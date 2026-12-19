@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1 — December 18, 2026
+
+### Fixed
+- Choosing "Already allowed? Relaunch Shutter" during setup could leave two copies of Shutter
+  running, because the old copy never finished quitting. Shutter now quits completely before it
+  reopens.
+- Quitting could hang if it was triggered from certain places in the app. Quitting now always
+  completes, and never waits more than 20 seconds for an unfinished save.
+- Opening Shutter while it's already running now brings up the existing window instead of
+  starting a second copy.
+
 ## 1.0.0 — December 18, 2026
 
 The first release of Shutter.

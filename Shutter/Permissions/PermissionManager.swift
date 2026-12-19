@@ -79,15 +79,18 @@ final class PermissionManager {
     }
 
     /// Screen Recording sometimes only takes effect for a fresh process.
+    /// Quits, then reopens once this process has fully exited, so two copies never run at once.
     func relaunch() {
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
-            if let error {
-                Log.app.error("Relaunch failed: \(error.localizedDescription, privacy: .public)")
-                return
-            }
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"",
+                            "relaunch", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+        do {
+            try helper.run()
+        } catch {
+            Log.app.error("Relaunch failed: \(error.localizedDescription, privacy: .public)")
+            return
         }
+        NSApp.terminate(nil)
     }
 }

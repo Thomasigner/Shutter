@@ -121,9 +121,10 @@ final class AppModel {
         }
     }
 
-    func shutdown() async {
+    /// Main-thread part of quitting; the recorder is then shut down off the main thread.
+    func prepareForQuit() -> ReplayRecorder {
         statsTimer?.invalidate()
-        await recorder.shutdown()
+        return recorder
     }
 
     // MARK: Actions

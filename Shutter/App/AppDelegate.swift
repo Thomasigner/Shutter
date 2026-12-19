@@ -29,6 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
 
+        if let existing = Self.otherRunningInstance() {
+            // Already running: bring that copy's window forward instead of starting a second one.
+            Log.app.notice("Shutter is already running (pid \(existing.processIdentifier)); handing over")
+            if let url = existing.bundleURL {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+            NSApp.terminate(nil)
+            return
+        }
+
         let model = Self.makeModel()
         let windows = WindowManager(model: model)
         let menuBar = MenuBarController(model: model)
@@ -52,6 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !model.settings.app.hasCompletedOnboarding || model.settings.app.showWindowOnLaunch {
             windows.show()
         }
+    }
+
+    private static func otherRunningInstance() -> NSRunningApplication? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        let me = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .first { $0.processIdentifier != me && !$0.isTerminated }
     }
 
     @MainActor
@@ -85,9 +102,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let model = MainActor.assumeIsolated({ model }), !terminating else { return .terminateNow }
         terminating = true
         Log.app.info("Terminating: stopping capture and finishing saves")
-        Task { @MainActor in
-            await model.shutdown()
-            NSApp.reply(toApplicationShouldTerminate: true)
+        let recorder = MainActor.assumeIsolated { model.prepareForQuit() }
+
+        // While AppKit waits for our reply it runs a nested event loop, and if terminate was called
+        // from a main-queue block that loop can't run other main-queue work. So the shutdown runs off
+        // the main thread, and the reply is scheduled on the run loop (which that nested loop does
+        // service) rather than on the main queue. A stuck capture or save can't hold up quitting
+        // for more than 20 seconds.
+        let once = Once()
+        let finish: @Sendable () -> Void = {
+            guard once.claim() else { return }
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+        Task.detached {
+            await recorder.shutdown()
+            finish()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
+            Log.app.error("Shutdown took too long; quitting anyway")
+            finish()
         }
         return .terminateLater
     }
