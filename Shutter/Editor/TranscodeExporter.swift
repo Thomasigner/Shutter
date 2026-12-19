@@ -13,13 +13,16 @@ struct TranscodeSettings: Equatable, Sendable {
 /// Reads the composition through the same compositor as the preview and re-encodes with AVAssetWriter.
 enum TranscodeExporter {
     static func export(source url: URL, project: EditProject, settings: TranscodeSettings, to destination: URL,
-                       progress: @escaping @Sendable (Double) -> Void) async throws {
+                       stems: [AudioTrack]? = nil, progress: @escaping @Sendable (Double) -> Void) async throws {
+        Activity.exports.begin()
+        defer { Activity.exports.end() }
         guard destination.standardizedFileURL.resolvingSymlinksInPath() != url.standardizedFileURL.resolvingSymlinksInPath() else {
             throw ShutterError.exportFailed("the export can't replace the original clip")
         }
 
         let source = try await EditSource.load(url)
-        let built = try await CompositionBuilder.build(source: source, project: project, renderSize: settings.size, preview: nil)
+        let built = try await CompositionBuilder.build(source: source, project: project, renderSize: settings.size,
+                                                       preview: nil, stems: stems)
         let composition = built.composition
         let whole = CMTimeRange(start: .zero, duration: composition.duration)
         let range = settings.timeRange.map { $0.intersection(whole) } ?? whole

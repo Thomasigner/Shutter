@@ -363,6 +363,8 @@ private struct ExportDefaults: View {
             } footer: {
                 Text("H.264 plays everywhere. HEVC makes smaller files at the same quality, but some websites and older devices can't play it. Both use your Mac's hardware encoder.")
             }
+
+            ShareSettingsSection()
         }
     }
 }

@@ -215,3 +215,22 @@ struct ClipSharerTests {
         #expect(messages.last?.kind == .error)
     }
 }
+
+@Suite("Sharing clips with separate audio tracks")
+struct ShareStemTests {
+    /// The mix track and the stems carry the same sound; using all of them would double it.
+    @Test func stemsAreNotDoubledWhenSharing() async throws {
+        let dir = TestMedia.tempDir()
+        let src = dir.appendingPathComponent("stems.mp4")
+        try await TestMedia.makeVideo(at: src, seconds: 4, stems: true)
+        let out = dir.appendingPathComponent("shared.mp4")
+        try await TranscodeExporter.export(source: src, project: EditProject(duration: 4),
+                                           settings: TranscodeSettings(size: CGSize(width: 640, height: 360), videoBitrate: 2_000_000),
+                                           to: out, stems: [.system, .microphone]) { _ in }
+        let original = try await TestMedia.toneLevels(src, track: 0, frequencies: [440, 880])
+        let shared = try await TestMedia.toneLevels(out, track: 0, frequencies: [440, 880])
+        for (a, b) in zip(original, shared) {
+            #expect(b / a > 0.7 && b / a < 1.4, "level ratio \(b / a)")
+        }
+    }
+}

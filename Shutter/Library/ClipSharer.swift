@@ -49,7 +49,8 @@ final class ClipSharer {
             var bytes: Int64 = 0
             // The encoder can overshoot a tight budget on busy footage; one retry at a lower bitrate covers it.
             for attempt in 0..<2 {
-                try await TranscodeExporter.export(source: clip.url, project: project, settings: plan.settings, to: destination) { p in
+                try await TranscodeExporter.export(source: clip.url, project: project, settings: plan.settings,
+                                                   to: destination, stems: clip.audioStems) { p in
                     Task { @MainActor in self.progress = p }
                 }
                 bytes = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
