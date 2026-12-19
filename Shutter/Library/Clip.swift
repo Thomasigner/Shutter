@@ -16,6 +16,13 @@ struct Clip: Codable, Identifiable, Hashable, Sendable {
     /// Set on clips produced by the editor's export, pointing back at the original.
     var exportedFrom: UUID?
     var project: EditProject?
+    /// Seconds into the clip where markers were dropped while recording.
+    var markers: [Double]?
+    /// Extra audio tracks stored after the mixed track, in file order (e.g. system, microphone).
+    /// nil for clips with a single mixed track.
+    var audioStems: [AudioTrack]?
+    /// The app that was in use when the clip was saved.
+    var appName: String?
 
     var url: URL { URL(fileURLWithPath: filePath) }
     var thumbnailURL: URL? { thumbnailPath.map { URL(fileURLWithPath: $0) } }

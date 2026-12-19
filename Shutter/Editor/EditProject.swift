@@ -128,6 +128,20 @@ struct EditProject: Codable, Hashable, Sendable {
     var cropAspect: CropAspect = .free
     var texts: [TextOverlay] = []
     var modifiedAt = Date()
+    /// Volume of game/system audio (or of all audio for clips without separate tracks), 0...2.
+    var gameVolumeValue: Double?
+    /// Volume of the microphone track, 0...2.
+    var micVolumeValue: Double?
+
+    var gameVolume: Double {
+        get { gameVolumeValue ?? 1 }
+        set { gameVolumeValue = newValue }
+    }
+
+    var micVolume: Double {
+        get { micVolumeValue ?? 1 }
+        set { micVolumeValue = newValue }
+    }
 
     static let minimumSegment = 0.1
 
@@ -141,7 +155,9 @@ struct EditProject: Codable, Hashable, Sendable {
             || abs((segments.first?.end ?? sourceDuration) - sourceDuration) > 0.001
     }
 
-    var hasChanges: Bool { hasTimingChanges || !crop.isFull || !texts.isEmpty }
+    var hasAudioChanges: Bool { abs(gameVolume - 1) > 0.001 || abs(micVolume - 1) > 0.001 }
+
+    var hasChanges: Bool { hasTimingChanges || !crop.isFull || !texts.isEmpty || hasAudioChanges }
 
     var outputDuration: Double { segments.reduce(0) { $0 + $1.duration } }
 

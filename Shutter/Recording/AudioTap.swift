@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreMedia
 
-enum AudioTrack: String, Sendable, CaseIterable {
+enum AudioTrack: String, Codable, Hashable, Sendable, CaseIterable {
     case system
     case microphone
 }

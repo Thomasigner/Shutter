@@ -112,6 +112,7 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable, Sendable, Coding
     case toggleRecording
     case openShutter
     case openLibrary
+    case addMarker
 
     var id: String { rawValue }
 
@@ -121,6 +122,7 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable, Sendable, Coding
         case .toggleRecording: "Start or Stop Replay Buffer"
         case .openShutter: "Open Shutter"
         case .openLibrary: "Open Clip Library"
+        case .addMarker: "Add Marker"
         }
     }
 
@@ -130,6 +132,7 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable, Sendable, Coding
         case .toggleRecording: "Pauses or resumes background buffering."
         case .openShutter: "Brings up Shutter's main window."
         case .openLibrary: "Opens the window straight to your clips."
+        case .addMarker: "Bookmarks this moment; it shows up on the clip's timeline."
         }
     }
 
@@ -139,23 +142,55 @@ enum HotkeyAction: String, Codable, CaseIterable, Identifiable, Sendable, Coding
         case .toggleRecording: "record.circle"
         case .openShutter: "macwindow"
         case .openLibrary: "square.grid.2x2"
+        case .addMarker: "bookmark"
         }
     }
 }
 
 struct HotkeyBindings: Codable, Equatable, Sendable {
     var bindings: [HotkeyAction: KeyCombo]
+    /// Actions the user deliberately left without a shortcut. Tracked explicitly so that actions
+    /// added in later versions get their default instead of looking "cleared".
+    var cleared: Set<HotkeyAction> = []
 
     static let defaults = HotkeyBindings(bindings: [
         .saveReplay: KeyCombo(keyCode: kVK_ANSI_S, modifiers: controlKey | optionKey),
         .toggleRecording: KeyCombo(keyCode: kVK_ANSI_R, modifiers: controlKey | optionKey),
         .openShutter: KeyCombo(keyCode: kVK_ANSI_O, modifiers: controlKey | optionKey),
         .openLibrary: KeyCombo(keyCode: kVK_ANSI_L, modifiers: controlKey | optionKey),
+        .addMarker: KeyCombo(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey),
     ])
+
+    /// Actions that existed in 1.0, when a missing binding meant the user cleared it.
+    private static let firstVersionActions: [HotkeyAction] = [.saveReplay, .toggleRecording, .openShutter, .openLibrary]
+
+    init(bindings: [HotkeyAction: KeyCombo], cleared: Set<HotkeyAction> = []) {
+        self.bindings = bindings
+        self.cleared = cleared
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bindings = try c.decode([HotkeyAction: KeyCombo].self, forKey: .bindings)
+        if let stored = try c.decodeIfPresent(Set<HotkeyAction>.self, forKey: .cleared) {
+            cleared = stored
+        } else {
+            cleared = Set(Self.firstVersionActions.filter { bindings[$0] == nil })
+        }
+        // Give actions this saved data has never seen their default shortcut.
+        for action in HotkeyAction.allCases where bindings[action] == nil && !cleared.contains(action) {
+            if let combo = Self.defaults.bindings[action], self.action(using: combo) == nil {
+                bindings[action] = combo
+            }
+        }
+    }
 
     subscript(action: HotkeyAction) -> KeyCombo? {
         get { bindings[action] }
-        set { bindings[action] = newValue }
+        set {
+            bindings[action] = newValue
+            if newValue == nil { cleared.insert(action) } else { cleared.remove(action) }
+        }
     }
 
     /// Another action already using `combo`, if any.

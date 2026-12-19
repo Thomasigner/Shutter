@@ -167,6 +167,20 @@ struct AppSettings: Codable, Equatable, Sendable {
     var cleanup = CleanupPolicy()
     var export = ExportSettings()
     var hasCompletedOnboarding = false
+    var nameClipsAfterApp = true
+    var autoBuffer = AutoBufferSettings()
+    var discordLimitMB = 10
+    var checkForUpdates = true
+    var skippedVersion: String?
+}
+
+/// Buffer only while a game is running.
+struct AutoBufferSettings: Codable, Equatable, Sendable {
+    var enabled = false
+    /// Apps the user marked as games (bundle ID -> display name).
+    var extraGames: [String: String] = [:]
+    /// Apps detected as games that the user said aren't.
+    var excluded: [String: String] = [:]
 }
 
 @MainActor

@@ -56,6 +56,8 @@ struct BuiltComposition: @unchecked Sendable {
     let videoComposition: AVVideoComposition
     /// Kept so the preview can make an identical composition to force a redraw while paused.
     let configuration: AVVideoComposition.Configuration
+    /// Per-track volumes for the composition's audio, or nil when all tracks play at full volume.
+    var audioMix: AVAudioMix?
     let renderSize: CGSize
 }
 

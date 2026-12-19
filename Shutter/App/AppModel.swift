@@ -135,10 +135,41 @@ final class AppModel {
         case .toggleRecording: toggleRecording()
         case .openShutter: openWindow?(nil)
         case .openLibrary: openWindow?(.allClips)
+        case .addMarker: addMarker()
         }
     }
 
+    /// Host times of markers dropped while buffering; turned into clip-relative times on save.
+    @ObservationIgnored private var markerTimes: [CMTime] = []
+
+    func addMarker() {
+        guard status.isBuffering else {
+            showHUD?(HUDMessage(kind: .error, title: "Can't Add Marker", detail: "The replay buffer isn't running.", clipID: nil))
+            return
+        }
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        pruneMarkers(before: now)
+        markerTimes.append(now)
+        if settings.app.playSoundOnSave { NSSound(named: "Tink")?.play() }
+        if settings.app.notifyOnSave {
+            showHUD?(HUDMessage(kind: .info, title: "Marker Added",
+                                detail: markerTimes.count == 1 ? "It'll show on the clip's timeline." : "\(markerTimes.count) markers in the buffer",
+                                clipID: nil))
+        }
+    }
+
+    private func pruneMarkers(before now: CMTime) {
+        let horizon = now - CMTime(seconds: Double(settings.recording.bufferSeconds) + 5, preferredTimescale: 600)
+        markerTimes.removeAll { $0 < horizon }
+    }
+
+    /// Markers inside a saved clip, in seconds from its start.
+    func markers(start: CMTime, duration: Double) -> [Double] {
+        markerTimes.map { ($0 - start).seconds }.filter { $0 >= 0 && $0 <= duration }.sorted()
+    }
+
     func toggleRecording() {
+        if status.state != .idle { markerTimes.removeAll() }
         Task { await recorder.toggle() }
     }
 
@@ -147,6 +178,7 @@ final class AppModel {
     }
 
     func stopRecording() {
+        markerTimes.removeAll()
         Task { await recorder.stop() }
     }
 
