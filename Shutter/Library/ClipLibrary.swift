@@ -59,7 +59,8 @@ final class ClipLibrary {
 
     /// Adds a video file that already exists (an export) by reading its properties.
     @discardableResult
-    func importFile(_ url: URL, name: String, exportedFrom: UUID?, frameRate: Double? = nil) async throws -> Clip {
+    func importFile(_ url: URL, name: String, exportedFrom: UUID?, frameRate: Double? = nil,
+                    markers: [Double]? = nil) async throws -> Clip {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration).seconds
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -68,7 +69,8 @@ final class ClipLibrary {
         let (size, fps) = try await track.load(.naturalSize, .nominalFrameRate)
         let bytes = Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         return await addClip(file: url, duration: duration, width: Int(size.width), height: Int(size.height),
-                             frameRate: frameRate ?? Double(fps), bytes: bytes, sourceName: nil, name: name, exportedFrom: exportedFrom)
+                             frameRate: frameRate ?? Double(fps), bytes: bytes, sourceName: nil, name: name, exportedFrom: exportedFrom,
+                             markers: markers)
     }
 
     /// Renames the clip and its file. If the file can't be renamed (permissions, name clash outside

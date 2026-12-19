@@ -110,6 +110,8 @@ struct ExportSheet: View {
         let name = url.deletingPathExtension().lastPathComponent
         let clipID = editor.clipID
         let add = addToLibrary
+        let project = editor.project
+        let markers = editor.markers.compactMap { project.outputTime(forSource: $0) }
         editor.export(settings: settings, to: url) { result in
             guard case .success(let file) = result else { return }
             finished = file
@@ -117,7 +119,8 @@ struct ExportSheet: View {
                 Task {
                     do {
                         try await model.library.importFile(file, name: name, exportedFrom: clipID,
-                                                           frameRate: model.store.clip(clipID)?.frameRate)
+                                                           frameRate: model.store.clip(clipID)?.frameRate,
+                                                           markers: markers)
                     } catch {
                         Log.editor.error("Couldn't add export to library: \(error.localizedDescription, privacy: .public)")
                         model.showHUD?(HUDMessage(kind: .error, title: "Exported, but Not Added to Library",
