@@ -61,6 +61,107 @@ private struct TrimInspector: View {
             Button("Restore Original Timing", role: .destructive) { editor.resetTiming() }
                 .disabled(!editor.project.hasTimingChanges)
         }
+
+        if !editor.audioLayout.isEmpty {
+            Section("Audio") {
+                if editor.stems.isEmpty {
+                    VolumeRow(editor: editor, title: "Volume", stem: nil)
+                } else {
+                    ForEach(editor.stems, id: \.self) { stem in
+                        VolumeRow(editor: editor, title: stem == .microphone ? "Microphone" : "Game Audio", stem: stem)
+                    }
+                }
+            }
+        }
+
+        Section {
+            ForEach(Array(editor.markers.enumerated()), id: \.offset) { index, time in
+                MarkerRow(editor: editor, time: time, index: index)
+            }
+            Button {
+                editor.addMarker()
+            } label: {
+                Label("Add Marker at Playhead", systemImage: "plus")
+            }
+            .help("Add a marker at the playhead (M)")
+        } header: {
+            Text("Markers")
+        } footer: {
+            Text("Press M to add a marker, [ and ] to jump between them.")
+        }
+    }
+}
+
+private struct VolumeRow: View {
+    let editor: EditorModel
+    let title: String
+    let stem: AudioTrack?
+
+    private var symbol: String {
+        let muted = editor.project.volume(for: stem) == 0
+        if stem == .microphone { return muted ? "mic.slash.fill" : "mic.fill" }
+        return muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+    }
+
+    var body: some View {
+        let volume = editor.project.volume(for: stem)
+        let muted = volume == 0
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                Button {
+                    editor.toggleMute(stem)
+                } label: {
+                    Image(systemName: symbol)
+                        .frame(width: 18)
+                        .foregroundStyle(muted ? .secondary : .primary)
+                }
+                .buttonStyle(.borderless)
+                .help(muted ? "Unmute" : "Mute")
+                Slider(value: Binding(get: { editor.project.volume(for: stem) },
+                                      set: { editor.setVolume($0, for: stem) }),
+                       in: 0...2)
+                    .labelsHidden()
+                Text("\(Int((volume * 100).rounded()))%")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, alignment: .trailing)
+            }
+        }
+        .contextMenu {
+            Button("Reset to 100%") { editor.setVolume(1, for: stem) }
+                .disabled(abs(volume - 1) < 0.001)
+        }
+    }
+}
+
+private struct MarkerRow: View {
+    let editor: EditorModel
+    let time: Double
+    let index: Int
+
+    var body: some View {
+        let removed = editor.project.outputTime(forSource: time) == nil
+        HStack {
+            Image(systemName: "flag.fill")
+                .foregroundStyle(.orange)
+            Text("Marker \(index + 1)")
+            Spacer()
+            Text(Format.preciseDuration(time))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button {
+                editor.removeMarker(time)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.borderless)
+            .help("Remove Marker")
+        }
+        .opacity(removed ? 0.5 : 1)
+        .contentShape(.rect)
+        .onTapGesture { editor.seek(toSource: time) }
+        .help(removed ? "This marker is in a part that's been cut" : "Go to marker")
     }
 }
 

@@ -67,8 +67,10 @@ enum TestMedia {
     }
 
     /// A small H.264 + AAC file: left half red, right half blue, with a moving white bar so frames differ.
+    /// Audio is a 440 Hz tone. With `stems`, it's laid out like a clip saved with separate tracks: the
+    /// mix (440 + 880 Hz) enabled, then system audio (440 Hz) and microphone (880 Hz), both disabled.
     static func makeVideo(at url: URL, seconds: Double = 4, fps: Int = 30, width: Int = 640, height: Int = 360,
-                          audio: Bool = true) async throws {
+                          audio: Bool = true, stems: Bool = false) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
@@ -80,7 +82,7 @@ enum TestMedia {
         ])
         writer.add(video)
 
-        var audioInput: AVAssetWriterInput?
+        var tracks: [(input: AVAssetWriterInput, chunks: [PCMChunk])] = []
         var audioFormat: CMAudioFormatDescription?
         if audio {
             var asbd = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
@@ -89,21 +91,24 @@ enum TestMedia {
                                                    mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
             CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0,
                                            magicCookie: nil, extensions: nil, formatDescriptionOut: &audioFormat)
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
-            ], sourceFormatHint: audioFormat)
-            input.expectsMediaDataInRealTime = false
-            writer.add(input)
-            audioInput = input
+            let layout: [[Double]] = stems ? [[440, 880], [440], [880]] : [[440]]
+            for (i, tones) in layout.enumerated() {
+                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+                ], sourceFormatHint: audioFormat)
+                input.expectsMediaDataInRealTime = false
+                input.marksOutputTrackAsEnabled = i == 0
+                writer.add(input)
+                tracks.append((input, toneChunks(seconds: seconds, frequencies: tones)))
+            }
         }
 
         writer.startWriting()
         writer.startSession(atSourceTime: .zero)
 
         let frames = Int(seconds * Double(fps))
-        var audioChunks = audio ? sineChunks(seconds: seconds) : []
         var frame = 0
-        while frame < frames || !audioChunks.isEmpty {
+        while frame < frames || tracks.contains(where: { !$0.chunks.isEmpty }) {
             var progressed = false
             if frame < frames, video.isReadyForMoreMediaData {
                 let pb = bgraFrame(width: width, height: height, index: frame, of: frames)
@@ -112,10 +117,11 @@ enum TestMedia {
                 if frame == frames { video.markAsFinished() }
                 progressed = true
             }
-            if let audioInput, let audioFormat, !audioChunks.isEmpty, audioInput.isReadyForMoreMediaData {
-                let chunk = audioChunks.removeFirst()
-                audioInput.append(pcmSample(chunk, format: audioFormat))
-                if audioChunks.isEmpty { audioInput.markAsFinished() }
+            for i in tracks.indices {
+                guard let audioFormat, !tracks[i].chunks.isEmpty, tracks[i].input.isReadyForMoreMediaData else { continue }
+                let chunk = tracks[i].chunks.removeFirst()
+                tracks[i].input.append(pcmSample(chunk, format: audioFormat))
+                if tracks[i].chunks.isEmpty { tracks[i].input.markAsFinished() }
                 progressed = true
             }
             if !progressed { try await Task.sleep(for: .milliseconds(2)) }
@@ -123,6 +129,18 @@ enum TestMedia {
         }
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? ShutterError.writerFailed("test video") }
+    }
+
+    /// Stereo 48 kHz chunks of equal-amplitude tones summed together.
+    private static func toneChunks(seconds: Double, frequencies: [Double], amplitude: Double = 6000) -> [PCMChunk] {
+        var chunks = sineChunks(seconds: seconds, frequency: frequencies[0], amplitude: amplitude)
+        for f in frequencies.dropFirst() {
+            for (i, other) in sineChunks(seconds: seconds, frequency: f, amplitude: amplitude).enumerated() {
+                chunks[i] = PCMChunk(pts: chunks[i].pts, frames: chunks[i].frames,
+                                     samples: zip(chunks[i].samples, other.samples).map { $0 &+ $1 })
+            }
+        }
+        return chunks
     }
 
     private static func bgraFrame(width: Int, height: Int, index: Int, of total: Int) -> CVPixelBuffer {
@@ -236,6 +254,46 @@ enum TestMedia {
             }
         }
         return (r / n, g / n, b / n)
+    }
+
+    /// Amplitude (0...1 of full scale) of each frequency in the left channel of an audio track,
+    /// measured over `window` seconds with the Goertzel algorithm.
+    static func toneLevels(_ url: URL, track index: Int = 0, frequencies: [Double],
+                           window: ClosedRange<Double> = 0.5...1.5) async throws -> [Double] {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let track = try #require(index < tracks.count ? tracks[index] : nil)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+        ])
+        reader.add(output)
+        #expect(reader.startReading())
+        var left: [Double] = []
+        while let s = output.copyNextSampleBuffer() {
+            guard let bb = s.dataBuffer else { continue }
+            var len = 0
+            var ptr: UnsafeMutablePointer<CChar>?
+            CMBlockBufferGetDataPointer(bb, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &len, dataPointerOut: &ptr)
+            ptr?.withMemoryRebound(to: Int16.self, capacity: len / 2) { p in
+                for i in stride(from: 0, to: len / 2, by: 2) { left.append(Double(p[i]) / 32768) }
+            }
+        }
+        let lo = min(left.count, Int(window.lowerBound * 48_000)), hi = min(left.count, Int(window.upperBound * 48_000))
+        let samples = left[lo..<hi]
+        let n = Double(max(samples.count, 1))
+        return frequencies.map { f in
+            let coeff = 2 * cos(2 * .pi * f / 48_000)
+            var s1 = 0.0, s2 = 0.0
+            for x in samples {
+                let s0 = x + coeff * s1 - s2
+                s2 = s1
+                s1 = s0
+            }
+            return 2 * sqrt(max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2)) / n
+        }
     }
 
     static func sha256(_ url: URL) throws -> String {

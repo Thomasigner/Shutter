@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Testing
 @testable import Shutter
 
@@ -119,5 +119,57 @@ struct EditProjectTests {
         let data = try JSONEncoder().encode(p)
         let back = try JSONDecoder().decode(EditProject.self, from: data)
         #expect(back == p)
+    }
+
+    @Test func projectFromBeforeVolumesDecodesAtFullVolume() throws {
+        let json = """
+        {"sourceDuration":10,"segments":[{"id":"0E0E7F4C-2B7B-4C8E-9B49-2F7D1E8D4A11","start":0,"end":10}],
+         "crop":{"x":0,"y":0,"width":1,"height":1},"cropAspect":"free","texts":[],"modifiedAt":788000000}
+        """
+        let p = try JSONDecoder().decode(EditProject.self, from: Data(json.utf8))
+        #expect(p.gameVolume == 1 && p.micVolume == 1)
+        #expect(!p.hasAudioChanges && !p.hasChanges)
+    }
+
+    @Test func volumesAreClampedAndCountAsEdits() throws {
+        var p = EditProject(duration: 10)
+        p.setVolume(3, for: .system)
+        p.setVolume(-1, for: .microphone)
+        #expect(p.gameVolume == 2 && p.micVolume == 0)
+        p.setVolume(0.5, for: nil)
+        #expect(p.volume(for: nil) == 0.5 && p.volume(for: .system) == 0.5)
+        #expect(p.hasAudioChanges && p.hasChanges)
+        let back = try JSONDecoder().decode(EditProject.self, from: JSONEncoder().encode(p))
+        #expect(back.gameVolume == 0.5 && back.micVolume == 0)
+    }
+
+    @Test func audioMixFollowsStemVolumes() throws {
+        var p = EditProject(duration: 10)
+        #expect(CompositionBuilder.audioMix(for: [(id: 2, stem: .system)], project: p) == nil)
+        p.gameVolume = 1.5
+        p.micVolume = 0
+        let mix = try #require(CompositionBuilder.audioMix(for: [(id: 2, stem: .system), (id: 3, stem: .microphone), (id: 4, stem: nil)], project: p))
+        var volumes: [CMPersistentTrackID: Float] = [:]
+        for params in mix.inputParameters {
+            var start: Float = -1, end: Float = -1
+            var range = CMTimeRange.zero
+            _ = params.getVolumeRamp(for: .zero, startVolume: &start, endVolume: &end, timeRange: &range)
+            volumes[params.trackID] = start
+        }
+        #expect(volumes == [2: 1.5, 3: 0, 4: 1.5])
+    }
+
+    @Test func markerJumpsSkipCutRanges() {
+        var p = EditProject(duration: 10)
+        p.split(atSource: 3)
+        p.split(atSource: 6)
+        p.removeSegment(id: p.segments[1].id)
+        let markers = [1, 4, 5, 8.0]
+        #expect(p.marker(in: markers, from: 0, forward: true) == 1)
+        #expect(p.marker(in: markers, from: 1, forward: true) == 8, "markers at 4 and 5 were cut")
+        #expect(p.marker(in: markers, from: 8, forward: false) == 1)
+        #expect(p.marker(in: markers, from: 8.02, forward: false) == 1, "a marker right at the playhead is skipped")
+        #expect(p.marker(in: markers, from: 8, forward: true) == nil)
+        #expect(p.marker(in: [], from: 2, forward: false) == nil)
     }
 }

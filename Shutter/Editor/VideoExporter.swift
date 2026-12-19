@@ -7,14 +7,14 @@ enum VideoExporter {
     }
 
     static func export(source url: URL, project: EditProject, settings: ExportSettings, to destination: URL,
-                       progress: @escaping @Sendable (Double) -> Void) async throws {
+                       stems: [AudioTrack]? = nil, progress: @escaping @Sendable (Double) -> Void) async throws {
         guard destination.standardizedFileURL.resolvingSymlinksInPath() != url.standardizedFileURL.resolvingSymlinksInPath() else {
             throw ShutterError.exportFailed("the export can't replace the original clip")
         }
 
         let source = try await EditSource.load(url)
         let size = CompositionBuilder.outputSize(project: project, sourceSize: source.naturalSize, resolution: settings.resolution)
-        let built = try await CompositionBuilder.build(source: source, project: project, renderSize: size, preview: nil)
+        let built = try await CompositionBuilder.build(source: source, project: project, renderSize: size, preview: nil, stems: stems)
 
         let presetName = preset(for: settings.codec)
         guard await AVAssetExportSession.compatibility(ofExportPreset: presetName, with: built.composition, outputFileType: .mp4) else {
@@ -24,6 +24,7 @@ enum VideoExporter {
             throw ShutterError.exportFailed("couldn't create an export session")
         }
         session.videoComposition = built.videoComposition
+        session.audioMix = built.audioMix
         session.shouldOptimizeForNetworkUse = true
 
         let dir = destination.deletingLastPathComponent()

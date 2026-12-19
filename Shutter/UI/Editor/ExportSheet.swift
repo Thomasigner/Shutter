@@ -89,6 +89,7 @@ struct ExportSheet: View {
         if editor.project.hasTimingChanges { parts.append("\(editor.project.segments.count) \(editor.project.segments.count == 1 ? "section" : "sections")") }
         if !editor.project.crop.isFull { parts.append("cropped") }
         if !editor.project.texts.isEmpty { parts.append("\(editor.project.texts.count) text") }
+        if editor.project.hasAudioChanges { parts.append("volume adjusted") }
         return parts.isEmpty ? "None" : parts.joined(separator: ", ")
     }
 

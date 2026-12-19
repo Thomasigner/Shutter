@@ -49,6 +49,15 @@ struct EditSource: @unchecked Sendable {
                           naturalSize: CGSize(width: abs(oriented.width), height: abs(oriented.height)),
                           frameRate: fps > 0 ? fps : 30, duration: duration.seconds)
     }
+
+    /// The audio tracks to edit with, and the stem each one carries (nil for mixed audio). When the
+    /// file has separate stems the mixed track 0 is left out, since it's the stems summed.
+    func audioInputs(stems: [AudioTrack]?) -> [(track: AVAssetTrack, stem: AudioTrack?)] {
+        if let stems, !stems.isEmpty, audioTracks.count == stems.count + 1 {
+            return Array(zip(audioTracks.dropFirst(), stems.map(Optional.some)))
+        }
+        return audioTracks.map { ($0, nil) }
+    }
 }
 
 struct BuiltComposition: @unchecked Sendable {
@@ -56,6 +65,8 @@ struct BuiltComposition: @unchecked Sendable {
     let videoComposition: AVVideoComposition
     /// Kept so the preview can make an identical composition to force a redraw while paused.
     let configuration: AVVideoComposition.Configuration
+    /// Composition audio track IDs and the stem each carries (nil for mixed audio).
+    let audioTracks: [(id: CMPersistentTrackID, stem: AudioTrack?)]
     /// Per-track volumes for the composition's audio, or nil when all tracks play at full volume.
     var audioMix: AVAudioMix?
     let renderSize: CGSize
@@ -84,20 +95,20 @@ enum CompositionBuilder {
     }
 
     static func build(source: EditSource, project: EditProject, renderSize: CGSize,
-                      preview: PreviewState?) async throws -> BuiltComposition {
+                      preview: PreviewState?, stems: [AudioTrack]? = nil) async throws -> BuiltComposition {
         try project.validate()
 
         let composition = AVMutableComposition()
         guard let videoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw ShutterError.invalidEdit("Couldn't create the video track.")
         }
-        let audioPairs = source.audioTracks.compactMap { src -> (AVAssetTrack, AVMutableCompositionTrack)? in
+        let audioPairs = source.audioInputs(stems: stems).compactMap { input -> (AVAssetTrack, AVMutableCompositionTrack, AudioTrack?)? in
             guard let dst = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-            return (src, dst)
+            return (input.track, dst, input.stem)
         }
         let videoRange = try await source.videoTrack.load(.timeRange)
         var audioRanges: [CMTimeRange] = []
-        for (src, _) in audioPairs {
+        for (src, _, _) in audioPairs {
             audioRanges.append(try await src.load(.timeRange))
         }
 
@@ -109,7 +120,7 @@ enum CompositionBuilder {
             if !videoPart.isEmpty {
                 try videoTrack.insertTimeRange(videoPart, of: source.videoTrack, at: cursor + (videoPart.start - range.start))
             }
-            for (i, (src, dst)) in audioPairs.enumerated() {
+            for (i, (src, dst, _)) in audioPairs.enumerated() {
                 let part = range.intersection(audioRanges[i])
                 guard !part.isEmpty else { continue }
                 try dst.insertTimeRange(part, of: src, at: cursor + (part.start - range.start))
@@ -140,8 +151,24 @@ enum CompositionBuilder {
         config.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         config.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         let videoComposition = AVVideoComposition(configuration: config)
+        let audioTracks = audioPairs.map { (id: $0.1.trackID, stem: $0.2) }
         return BuiltComposition(composition: composition, videoComposition: videoComposition,
-                                configuration: config, renderSize: renderSize)
+                                configuration: config, audioTracks: audioTracks,
+                                audioMix: audioMix(for: audioTracks, project: project), renderSize: renderSize)
+    }
+
+    /// Volumes for the composition's audio tracks: system audio (and mixed audio) follows the game
+    /// volume, the microphone stem the mic volume. nil when everything is at 100%.
+    static func audioMix(for tracks: [(id: CMPersistentTrackID, stem: AudioTrack?)], project: EditProject) -> AVAudioMix? {
+        guard !tracks.isEmpty, project.hasAudioChanges else { return nil }
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = tracks.map { track in
+            let params = AVMutableAudioMixInputParameters()
+            params.trackID = track.id
+            params.setVolume(Float(project.volume(for: track.stem)), at: .zero)
+            return params
+        }
+        return mix
     }
 
     /// Crops to the project's crop rect, scales to `renderSize`, and draws visible text.

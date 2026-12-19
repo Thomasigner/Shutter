@@ -4,15 +4,16 @@ import Testing
 
 @Suite("Editor export", .serialized)
 struct ExportTests {
-    func source(_ name: String = #function) async throws -> URL {
+    func source(_ name: String = #function, stems: Bool = false) async throws -> URL {
         let url = TestMedia.tempDir(name).appendingPathComponent("source.mp4")
-        try await TestMedia.makeVideo(at: url, seconds: 4)
+        try await TestMedia.makeVideo(at: url, seconds: 4, stems: stems)
         return url
     }
 
-    func export(_ src: URL, _ project: EditProject, _ settings: ExportSettings = ExportSettings()) async throws -> URL {
+    func export(_ src: URL, _ project: EditProject, _ settings: ExportSettings = ExportSettings(),
+                stems: [AudioTrack]? = nil) async throws -> URL {
         let out = src.deletingLastPathComponent().appendingPathComponent("out-\(UUID().uuidString.prefix(6)).mp4")
-        try await VideoExporter.export(source: src, project: project, settings: settings, to: out) { _ in }
+        try await VideoExporter.export(source: src, project: project, settings: settings, to: out, stems: stems) { _ in }
         return out
     }
 
@@ -117,5 +118,81 @@ struct ExportTests {
         var p = EditProject(duration: 4)
         p.segments = []
         await #expect(throws: ShutterError.self) { _ = try await export(src, p) }
+    }
+
+    @Test func stemsSourceHasMixAndDisabledStems() async throws {
+        let src = try await source(stems: true)
+        let tracks = try await AVURLAsset(url: src).loadTracks(withMediaType: .audio)
+        #expect(tracks.count == 3)
+        var enabled: [Bool] = []
+        for t in tracks { enabled.append(try await t.load(.isEnabled)) }
+        #expect(enabled == [true, false, false])
+        let mix = try await TestMedia.toneLevels(src, track: 0, frequencies: [440, 880])
+        let mic = try await TestMedia.toneLevels(src, track: 2, frequencies: [440, 880])
+        #expect(mix[0] > 0.1 && mix[1] > 0.1, "\(mix)")
+        #expect(mic[0] < 0.01 && mic[1] > 0.1, "\(mic)")
+    }
+
+    @Test func mutingTheMicKeepsGameAudio() async throws {
+        let src = try await source(stems: true)
+        var p = EditProject(duration: 4)
+        p.micVolume = 0
+        let out = try await export(src, p, stems: [.system, .microphone])
+        #expect(try await AVURLAsset(url: out).loadTracks(withMediaType: .audio).count == 1)
+        let levels = try await TestMedia.toneLevels(out, frequencies: [440, 880])
+        #expect(levels[0] > 0.1, "game tone should remain, got \(levels)")
+        #expect(levels[1] < 0.01, "mic tone should be gone, got \(levels)")
+    }
+
+    @Test func stemsAreNotDoubleCounted() async throws {
+        let src = try await source(stems: true)
+        let original = try await TestMedia.toneLevels(src, track: 0, frequencies: [440, 880])
+        var p = EditProject(duration: 4)
+        p.gameVolume = 0.5
+        let out = try await export(src, p, stems: [.system, .microphone])
+        let levels = try await TestMedia.toneLevels(out, frequencies: [440, 880])
+        // Including the mixed track as well would add another full-level copy of both tones.
+        #expect(abs(levels[0] / original[0] - 0.5) < 0.15, "game at 50%: \(levels) vs \(original)")
+        #expect(abs(levels[1] / original[1] - 1) < 0.15, "mic at 100%: \(levels) vs \(original)")
+    }
+
+    @Test func boostingGameAudio() async throws {
+        let src = try await source(stems: true)
+        let original = try await TestMedia.toneLevels(src, track: 0, frequencies: [440, 880])
+        var p = EditProject(duration: 4)
+        p.gameVolume = 2
+        let out = try await export(src, p, stems: [.system, .microphone])
+        let levels = try await TestMedia.toneLevels(out, frequencies: [440, 880])
+        #expect(abs(levels[0] / original[0] - 2) < 0.3, "game at 200%: \(levels) vs \(original)")
+        #expect(abs(levels[1] / original[1] - 1) < 0.15, "mic at 100%: \(levels) vs \(original)")
+    }
+
+    @Test func silencingASingleTrackClip() async throws {
+        let src = try await source()
+        var p = EditProject(duration: 4)
+        p.gameVolume = 0
+        let out = try await export(src, p)
+        let probe = try await TestMedia.probe(out)
+        #expect(probe.hasAudio)
+        #expect(probe.audioPeak < 50, "peak \(probe.audioPeak)")
+    }
+
+    @Test func singleTrackClipIgnoresStemsThatDontMatch() async throws {
+        let src = try await source()
+        let out = try await export(src, EditProject(duration: 4), stems: [.system, .microphone])
+        let levels = try await TestMedia.toneLevels(out, frequencies: [440])
+        #expect(levels[0] > 0.1)
+    }
+
+    @Test func compositionUsesStemsInsteadOfTheMix() async throws {
+        let src = try await source(stems: true)
+        let source = try await EditSource.load(src)
+        let size = CGSize(width: 640, height: 360)
+        let withStems = try await CompositionBuilder.build(source: source, project: EditProject(duration: 4), renderSize: size,
+                                                           preview: nil, stems: [.system, .microphone])
+        #expect(withStems.audioTracks.map(\.stem) == [.system, .microphone])
+        #expect(try await withStems.composition.loadTracks(withMediaType: .audio).count == 2)
+        let plain = try await CompositionBuilder.build(source: source, project: EditProject(duration: 4), renderSize: size, preview: nil)
+        #expect(plain.audioTracks.map(\.stem) == [nil, nil, nil])
     }
 }

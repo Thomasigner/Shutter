@@ -143,6 +143,16 @@ struct EditProject: Codable, Hashable, Sendable {
         set { micVolumeValue = newValue }
     }
 
+    /// The volume a track plays at: the microphone stem follows `micVolume`, everything else `gameVolume`.
+    func volume(for stem: AudioTrack?) -> Double {
+        stem == .microphone ? micVolume : gameVolume
+    }
+
+    mutating func setVolume(_ v: Double, for stem: AudioTrack?) {
+        let v = min(max(v, 0), 2)
+        if stem == .microphone { micVolume = v } else { gameVolume = v }
+    }
+
     static let minimumSegment = 0.1
 
     init(duration: Double) {
@@ -196,6 +206,12 @@ struct EditProject: Codable, Hashable, Sendable {
 
     func segmentIndex(atSource s: Double) -> Int? {
         segments.firstIndex { s >= $0.start && s < $0.end }
+    }
+
+    /// The closest marker after (or before) source time `s`, skipping markers in removed ranges.
+    func marker(in markers: [Double], from s: Double, forward: Bool) -> Double? {
+        let kept = markers.filter { outputTime(forSource: $0) != nil }
+        return forward ? kept.filter { $0 > s + 0.05 }.min() : kept.filter { $0 < s - 0.05 }.max()
     }
 
     // MARK: Editing
