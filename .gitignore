@@ -12,3 +12,6 @@ xcuserdata/
 
 # Local notes
 STATUS.md
+
+# Local tooling
+.claude/

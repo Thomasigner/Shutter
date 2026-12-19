@@ -77,8 +77,15 @@ struct RecordingView: View {
 
             audioSection
 
+            AutomaticSection()
+
             Section {
                 Toggle("Start buffering when Shutter opens", isOn: $settings.recording.startOnLaunch)
+                    .disabled(settings.app.autoBuffer.enabled)
+            } footer: {
+                if settings.app.autoBuffer.enabled {
+                    Text("Game mode decides when the buffer runs.")
+                }
             }
         }
         .formStyle(.grouped)
@@ -307,5 +314,92 @@ struct RecordingView: View {
                 }
             }
         )
+    }
+}
+
+/// Game mode: buffer only while a game is running.
+private struct AutomaticSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(SettingsStore.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        let auto = settings.app.autoBuffer
+        Section {
+            Toggle(isOn: $settings.app.autoBuffer.enabled) {
+                Text("Only buffer while playing games")
+                Text("Starts when a game opens and stops a minute after the last one quits, so nothing is recorded the rest of the time.")
+            }
+            if auto.enabled {
+                if model.games.games.isEmpty {
+                    LabeledContent("Playing now", value: "No games running")
+                } else {
+                    ForEach(model.games.games) { game in
+                        LabeledContent {
+                            if auto.extraGames[game.id] == nil {
+                                Button("Not a Game") {
+                                    settings.app.autoBuffer.excluded[game.id] = game.name
+                                }
+                                .controlSize(.small)
+                            }
+                        } label: {
+                            Label(game.name, systemImage: "gamecontroller.fill")
+                        }
+                    }
+                }
+
+                ForEach(auto.extraGames.sorted { $0.value < $1.value }, id: \.key) { id, name in
+                    LabeledContent {
+                        Button("Remove") { settings.app.autoBuffer.extraGames[id] = nil }
+                            .controlSize(.small)
+                    } label: {
+                        Label(name, systemImage: "plus.circle")
+                    }
+                }
+
+                Menu("Add a Game…") {
+                    let candidates = addableApps
+                    if candidates.isEmpty {
+                        Text("Open the game first, then add it here")
+                    }
+                    ForEach(candidates, id: \.id) { app in
+                        Button(app.name) {
+                            settings.app.autoBuffer.excluded[app.id] = nil
+                            settings.app.autoBuffer.extraGames[app.id] = app.name
+                        }
+                    }
+                }
+                .fixedSize()
+
+                if !auto.excluded.isEmpty {
+                    DisclosureGroup("Not treated as games (\(auto.excluded.count))") {
+                        ForEach(auto.excluded.sorted { $0.value < $1.value }, id: \.key) { id, name in
+                            LabeledContent(name) {
+                                Button("Restore") { settings.app.autoBuffer.excluded[id] = nil }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Game Mode")
+        } footer: {
+            if auto.enabled {
+                Text("Games are recognized by their App Store category or by being in a Steam, Epic or GOG library. Add anything Shutter misses.")
+            }
+        }
+    }
+
+    /// Running apps that aren't already treated as games.
+    private var addableApps: [RunningGame] {
+        let known = Set(model.games.games.map(\.id))
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app -> RunningGame? in
+                guard let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier, !known.contains(id) else { return nil }
+                return RunningGame(id: id, name: app.localizedName ?? id)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }

@@ -9,10 +9,16 @@ struct WrittenClip: Sendable {
     let height: Int
     let frameRate: Double
     let bytes: Int64
+    /// Host time the clip's timeline starts at, for placing markers.
+    let start: CMTime
+    /// Extra, disabled audio tracks after the mixed one, in file order.
+    let audioStems: [AudioTrack]?
 }
 
-/// Writes a `ReplaySnapshot` to an MP4: video is passed through untouched (no re-encode), audio
-/// tracks are mixed to one 48 kHz stereo track and AAC-encoded.
+/// Writes a `ReplaySnapshot` to an MP4: video is passed through untouched (no re-encode), audio is
+/// AAC-encoded at 48 kHz stereo. The first audio track is the mix every player plays. When both
+/// system audio and the microphone were captured, each is also stored as its own disabled track so
+/// the editor can balance them later; players ignore disabled tracks.
 ///
 /// Output goes to a hidden temporary file next to the destination and is renamed into place only
 /// once the writer reports success, so the library never sees a partial file.
@@ -30,9 +36,13 @@ enum ClipWriter {
             }
         }
 
-        let mixed = AudioMixer.mix(snapshot.audio, start: snapshot.start, end: snapshot.end,
-                                   gains: [.microphone: microphoneGain])
-        try await writeFile(snapshot, audio: mixed, to: temp)
+        let audio = AudioMixer.render(snapshot.audio, start: snapshot.start, end: snapshot.end,
+                                      gains: [.microphone: microphoneGain])
+        var tracks: [[Int16]] = []
+        if let audio {
+            tracks = [audio.mix] + audio.stems.map(\.samples)
+        }
+        try await writeFile(snapshot, audio: tracks, to: temp)
 
         if FileManager.default.fileExists(atPath: url.path) {
             throw ShutterError.writerFailed("\(url.lastPathComponent) already exists")
@@ -41,11 +51,13 @@ enum ClipWriter {
 
         let dims = CMVideoFormatDescriptionGetDimensions(snapshot.format)
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        let stems = audio?.stems.map(\.track)
         return WrittenClip(url: url, duration: snapshot.duration, width: Int(dims.width), height: Int(dims.height),
-                           frameRate: Double(frameRate), bytes: size)
+                           frameRate: Double(frameRate), bytes: size, start: snapshot.start,
+                           audioStems: stems?.isEmpty == false ? stems : nil)
     }
 
-    private static func writeFile(_ snapshot: ReplaySnapshot, audio: [Int16]?, to url: URL) async throws {
+    private static func writeFile(_ snapshot: ReplaySnapshot, audio: [[Int16]], to url: URL) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
 
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: snapshot.format)
@@ -53,9 +65,9 @@ enum ClipWriter {
         guard writer.canAdd(videoInput) else { throw ShutterError.writerFailed("video track rejected") }
         writer.add(videoInput)
 
-        var audioInput: AVAssetWriterInput?
+        var audioInputs: [AVAssetWriterInput] = []
         var audioFormat: CMAudioFormatDescription?
-        if let audio, !audio.isEmpty {
+        if audio.contains(where: { !$0.isEmpty }) {
             var asbd = AudioStreamBasicDescription(
                 mSampleRate: outputSampleRate, mFormatID: kAudioFormatLinearPCM,
                 mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
@@ -72,11 +84,14 @@ enum ClipWriter {
                 AVNumberOfChannelsKey: 2,
                 AVEncoderBitRateKey: 192_000,
             ]
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings, sourceFormatHint: desc)
-            input.expectsMediaDataInRealTime = false
-            guard writer.canAdd(input) else { throw ShutterError.writerFailed("audio track rejected") }
-            writer.add(input)
-            audioInput = input
+            for index in audio.indices {
+                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings, sourceFormatHint: desc)
+                input.expectsMediaDataInRealTime = false
+                input.marksOutputTrackAsEnabled = index == 0
+                guard writer.canAdd(input) else { throw ShutterError.writerFailed("audio track rejected") }
+                writer.add(input)
+                audioInputs.append(input)
+            }
             audioFormat = desc
         }
 
@@ -99,23 +114,23 @@ enum ClipWriter {
             }
         }
 
-        var audioSamples: (Int) -> CMSampleBuffer? = { _ in nil }
-        if let audioFormat, let audio {
+        var tracks: [WriterPump.Track] = [.init(input: videoInput) { $0 < frames.count ? frames[$0] : nil }]
+        if let audioFormat {
             let framesPerChunk = 4096
-            let totalFrames = audio.count / 2
             let start = snapshot.start
-            audioSamples = { index in
-                let first = index * framesPerChunk
-                guard first < totalFrames else { return nil }
-                let count = min(framesPerChunk, totalFrames - first)
-                let pts = start + CMTime(value: CMTimeValue(first), timescale: CMTimeScale(outputSampleRate))
-                return makePCMSampleBuffer(audio, frameOffset: first, frameCount: count, pts: pts, format: audioFormat)
+            for (input, samples) in zip(audioInputs, audio) {
+                let totalFrames = samples.count / 2
+                tracks.append(.init(input: input) { index in
+                    let first = index * framesPerChunk
+                    guard first < totalFrames else { return nil }
+                    let count = min(framesPerChunk, totalFrames - first)
+                    let pts = start + CMTime(value: CMTimeValue(first), timescale: CMTimeScale(outputSampleRate))
+                    return makePCMSampleBuffer(samples, frameOffset: first, frameCount: count, pts: pts, format: audioFormat)
+                })
             }
         }
 
-        let pump = WriterPump(writer: writer, tracks: [
-            .init(input: videoInput) { $0 < frames.count ? frames[$0] : nil },
-        ] + (audioInput.map { [.init(input: $0, next: audioSamples)] } ?? []))
+        let pump = WriterPump(writer: writer, tracks: tracks)
         try await pump.run()
 
         if writer.status == .failed {
@@ -216,45 +231,69 @@ private final class WriterPump: @unchecked Sendable {
 /// per-track gain and sums. Gaps (e.g. after a capture restart) become silence. Uses bulk copies and
 /// vDSP because a two-minute clip is over eleven million samples.
 enum AudioMixer {
-    static func mix(_ tracks: [AudioTrack: (format: AudioFormat, chunks: [PCMChunk])],
-                    start: CMTime, end: CMTime, gains: [AudioTrack: Float]) -> [Int16]? {
+    struct Rendered {
+        let mix: [Int16]
+        /// One 48 kHz stereo track per source, without gain, when there's more than one source.
+        let stems: [(track: AudioTrack, samples: [Int16])]
+    }
+
+    static func render(_ tracks: [AudioTrack: (format: AudioFormat, chunks: [PCMChunk])],
+                       start: CMTime, end: CMTime, gains: [AudioTrack: Float]) -> Rendered? {
         guard !tracks.isEmpty, end > start else { return nil }
         let outFrames = Int(((end - start).seconds * ClipWriter.outputSampleRate).rounded())
         guard outFrames > 0 else { return nil }
         let count = outFrames * 2
-        var acc = [Float](repeating: 0, count: count)
-        var scratch = [Float](repeating: 0, count: count)
 
-        for (track, entry) in tracks {
-            guard var stereo = layout(entry.chunks, format: entry.format, start: start, end: end) else { continue }
+        var stereo: [(track: AudioTrack, samples: [Int16])] = []
+        for track in AudioTrack.allCases {
+            guard let entry = tracks[track],
+                  var samples = layout(entry.chunks, format: entry.format, start: start, end: end)
+            else { continue }
             if entry.format.sampleRate != ClipWriter.outputSampleRate {
-                guard let resampled = resample(stereo, from: entry.format.sampleRate) else {
+                guard let resampled = resample(samples, from: entry.format.sampleRate) else {
                     Log.writer.error("Dropping \(track.rawValue, privacy: .public) audio: resampling failed")
                     continue
                 }
-                stereo = resampled
+                samples = resampled
             }
+            // Resampling can be a few frames off; every track gets exactly the clip's length.
+            if samples.count < count {
+                samples.append(contentsOf: repeatElement(0, count: count - samples.count))
+            } else if samples.count > count {
+                samples.removeLast(samples.count - count)
+            }
+            stereo.append((track, samples))
+        }
+        guard !stereo.isEmpty else { return nil }
+
+        var acc = [Float](repeating: 0, count: count)
+        var scratch = [Float](repeating: 0, count: count)
+        for (track, samples) in stereo {
             var gain = gains[track] ?? 1
-            let n = min(count, stereo.count)
-            stereo.withUnsafeBufferPointer { src in
+            samples.withUnsafeBufferPointer { src in
                 scratch.withUnsafeMutableBufferPointer { tmp in
                     acc.withUnsafeMutableBufferPointer { dst in
-                        vDSP_vflt16(src.baseAddress!, 1, tmp.baseAddress!, 1, vDSP_Length(n))
-                        vDSP_vsma(tmp.baseAddress!, 1, &gain, dst.baseAddress!, 1, dst.baseAddress!, 1, vDSP_Length(n))
+                        vDSP_vflt16(src.baseAddress!, 1, tmp.baseAddress!, 1, vDSP_Length(count))
+                        vDSP_vsma(tmp.baseAddress!, 1, &gain, dst.baseAddress!, 1, dst.baseAddress!, 1, vDSP_Length(count))
                     }
                 }
             }
         }
 
         var lo: Float = -32768, hi: Float = 32767
-        var out = [Int16](repeating: 0, count: count)
+        var mix = [Int16](repeating: 0, count: count)
         acc.withUnsafeMutableBufferPointer { a in
             vDSP_vclip(a.baseAddress!, 1, &lo, &hi, a.baseAddress!, 1, vDSP_Length(count))
-            out.withUnsafeMutableBufferPointer { o in
+            mix.withUnsafeMutableBufferPointer { o in
                 vDSP_vfixr16(a.baseAddress!, 1, o.baseAddress!, 1, vDSP_Length(count))
             }
         }
-        return out
+        return Rendered(mix: mix, stems: stereo.count > 1 ? stereo : [])
+    }
+
+    static func mix(_ tracks: [AudioTrack: (format: AudioFormat, chunks: [PCMChunk])],
+                    start: CMTime, end: CMTime, gains: [AudioTrack: Float]) -> [Int16]? {
+        render(tracks, start: start, end: end, gains: gains)?.mix
     }
 
     /// Lays chunks out contiguously at the track's own rate as interleaved stereo. Chunks are placed

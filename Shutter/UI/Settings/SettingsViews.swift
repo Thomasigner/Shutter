@@ -49,6 +49,10 @@ private struct GeneralSettings: View {
             Section("When a Clip Is Saved") {
                 Toggle("Play a sound", isOn: $settings.app.playSoundOnSave)
                 Toggle("Show a confirmation", isOn: $settings.app.notifyOnSave)
+                Toggle(isOn: $settings.app.nameClipsAfterApp) {
+                    Text("Name clips after the app you're using")
+                    Text("For example “Hollow Knight 2026-12-18 at 21.42.10” instead of “Replay …”.")
+                }
             }
         }
     }

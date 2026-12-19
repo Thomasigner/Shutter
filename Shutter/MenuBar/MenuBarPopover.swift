@@ -133,6 +133,9 @@ struct MenuBarPopover: View {
                       systemImage: status.state == .idle ? "record.circle" : "stop.circle")
             }
             Spacer()
+            Button { model.addMarker() } label: { Image(systemName: "bookmark") }
+                .disabled(!status.isBuffering)
+                .help("Add Marker (\(settings.hotkeys[.addMarker]?.displayString ?? "no shortcut"))")
             Button { openWindow(.allClips) } label: { Image(systemName: "square.grid.2x2") }
                 .help("Open Clip Library")
             Button { openWindow(.recording) } label: { Image(systemName: "slider.horizontal.3") }

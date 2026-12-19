@@ -33,7 +33,8 @@ final class ClipLibrary {
 
     @discardableResult
     func addClip(file: URL, duration: Double, width: Int, height: Int, frameRate: Double, bytes: Int64,
-                 sourceName: String?, name: String? = nil, exportedFrom: UUID? = nil, project: EditProject? = nil) async -> Clip {
+                 sourceName: String?, name: String? = nil, exportedFrom: UUID? = nil, project: EditProject? = nil,
+                 markers: [Double]? = nil, audioStems: [AudioTrack]? = nil, appName: String? = nil) async -> Clip {
         let id = UUID()
         let thumb = thumbnailsDirectory.appendingPathComponent("\(id.uuidString).jpg")
         var thumbPath: String?
@@ -43,11 +44,14 @@ final class ClipLibrary {
         } catch {
             Log.library.error("Thumbnail failed for \(file.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
-        let clip = Clip(id: id,
+        var clip = Clip(id: id,
                         name: name ?? file.deletingPathExtension().lastPathComponent,
                         filePath: file.path, thumbnailPath: thumbPath, createdAt: Date(),
                         duration: duration, width: width, height: height, frameRate: frameRate,
                         fileSize: bytes, sourceName: sourceName, exportedFrom: exportedFrom, project: project)
+        clip.markers = markers?.isEmpty == false ? markers : nil
+        clip.audioStems = audioStems
+        clip.appName = appName
         store.add(clip)
         Log.library.notice("Added clip \(id.uuidString, privacy: .public)")
         return clip

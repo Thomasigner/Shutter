@@ -103,6 +103,10 @@ struct ClipCard: View {
 
     private var metadata: String {
         let date = clip.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-        return "\(date) · \(clip.shortResolutionLabel) · \(Int(clip.frameRate.rounded())) fps"
+        var text = "\(date) · \(clip.shortResolutionLabel) · \(Int(clip.frameRate.rounded())) fps"
+        if let count = clip.markers?.count, count > 0 {
+            text += " · \(count) \(count == 1 ? "marker" : "markers")"
+        }
+        return text
     }
 }

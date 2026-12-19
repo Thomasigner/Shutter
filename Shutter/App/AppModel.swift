@@ -64,7 +64,10 @@ final class AppModel {
     let permissions = PermissionManager()
     let hotkeys = HotkeyManager()
     let navigation = NavigationModel()
+    let games: GameDetector
     @ObservationIgnored let recorder: ReplayRecorder
+    @ObservationIgnored private var autoStarted = false
+    @ObservationIgnored private var autoStopTask: Task<Void, Never>?
 
     var availableSources = AvailableSources()
     var microphones: [MicrophoneOption] = []
@@ -81,6 +84,7 @@ final class AppModel {
         store = ClipStore(directory: supportDirectory)
         library = ClipLibrary(store: store, settings: settings, supportDirectory: supportDirectory)
         storage = StorageMonitor(store: store, settings: settings)
+        games = GameDetector(settings: settings)
 
         let status = status
         recorder = ReplayRecorder(settings: settings.recording) { event in
@@ -102,7 +106,13 @@ final class AppModel {
         settings.onAppChange = { [weak self] old, new in
             if old.clipsDirectoryPath != new.clipsDirectoryPath { self?.storage.refresh() }
             if old.dockIcon != new.dockIcon { self?.onDockPolicyChange?() }
+            if old.autoBuffer != new.autoBuffer {
+                self?.games.refresh()
+                self?.gamesChanged()
+            }
         }
+        games.onChange = { [weak self] _ in self?.gamesChanged() }
+        games.start()
 
         permissions.onChange = { [weak self] in
             guard let self else { return }
@@ -116,8 +126,40 @@ final class AppModel {
         storage.refresh()
         Task { await refreshSources() }
 
-        if settings.recording.startOnLaunch && settings.app.hasCompletedOnboarding {
+        if settings.app.hasCompletedOnboarding {
+            if settings.app.autoBuffer.enabled {
+                gamesChanged()
+            } else if settings.recording.startOnLaunch {
+                Task { await recorder.start() }
+            }
+        }
+    }
+
+    /// In game mode, buffering follows whether a game is running. A minute's grace after the last
+    /// game quits leaves time to save what just happened; stopping by hand is respected until the
+    /// next game launches.
+    private func gamesChanged() {
+        guard settings.app.autoBuffer.enabled, settings.app.hasCompletedOnboarding else { return }
+        if let game = games.games.first {
+            autoStopTask?.cancel()
+            autoStopTask = nil
+            guard status.state == .idle else { return }
+            autoStarted = true
+            Log.app.notice("Game detected (\(game.name, privacy: .public)); starting the buffer")
             Task { await recorder.start() }
+            if settings.app.notifyOnSave {
+                showHUD?(HUDMessage(kind: .info, title: "Buffering for \(game.name)",
+                                    detail: "Press \(settings.hotkeys[.saveReplay]?.displayString ?? "your shortcut") to save a clip.", clipID: nil))
+            }
+        } else if autoStarted, autoStopTask == nil {
+            autoStopTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, let self, self.games.games.isEmpty, self.autoStarted else { return }
+                Log.app.notice("No games running; stopping the buffer")
+                self.autoStarted = false
+                self.autoStopTask = nil
+                self.stopRecording()
+            }
         }
     }
 
@@ -169,7 +211,12 @@ final class AppModel {
     }
 
     func toggleRecording() {
-        if status.state != .idle { markerTimes.removeAll() }
+        if status.state != .idle {
+            markerTimes.removeAll()
+            autoStarted = false
+            autoStopTask?.cancel()
+            autoStopTask = nil
+        }
         Task { await recorder.toggle() }
     }
 
@@ -179,6 +226,9 @@ final class AppModel {
 
     func stopRecording() {
         markerTimes.removeAll()
+        autoStarted = false
+        autoStopTask?.cancel()
+        autoStopTask = nil
         Task { await recorder.stop() }
     }
 
@@ -187,7 +237,9 @@ final class AppModel {
     func saveReplay(seconds: Int? = nil) {
         let requestedAt = CMClockGetTime(CMClockGetHostTimeClock())
         let length = min(seconds ?? settings.recording.effectiveClipSeconds, settings.recording.bufferSeconds)
-        let url = library.newClipURL()
+        let appName = contextAppName()
+        let prefix = settings.app.nameClipsAfterApp ? appName.map(ClipLibrary.sanitize).flatMap { $0.isEmpty ? nil : $0 } : nil
+        let url = library.newClipURL(prefix: prefix ?? "Replay")
         let sourceName = status.sourceDescription
 
         guard status.isBuffering else {
@@ -209,7 +261,9 @@ final class AppModel {
                 let clip = await library.addClip(file: written.url, duration: written.duration,
                                                  width: written.width, height: written.height,
                                                  frameRate: written.frameRate, bytes: written.bytes,
-                                                 sourceName: sourceName.isEmpty ? nil : sourceName)
+                                                 sourceName: sourceName.isEmpty ? nil : sourceName,
+                                                 markers: markers(start: written.start, duration: written.duration),
+                                                 audioStems: written.audioStems, appName: appName)
                 status.lastSaved = Date()
                 status.lastError = nil
                 if settings.app.playSoundOnSave { NSSound(named: "Pop")?.play() }
@@ -224,6 +278,27 @@ final class AppModel {
             }
         }
     }
+
+    /// The app the clip is "of": the captured app or window, or whatever was in front on a display capture.
+    private func contextAppName() -> String? {
+        switch settings.recording.source {
+        case .application(_, let name):
+            return name
+        case .window(_, _, let app):
+            return app
+        case .display:
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  let id = app.bundleIdentifier,
+                  id != Bundle.main.bundleIdentifier,
+                  !Self.unnamedApps.contains(id)
+            else { return nil }
+            return app.localizedName
+        }
+    }
+
+    private static let unnamedApps: Set<String> = [
+        "com.apple.finder", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
+    ]
 
     private func fail(_ message: String) {
         status.lastError = message
@@ -247,7 +322,9 @@ final class AppModel {
 
     func completeOnboarding() {
         settings.app.hasCompletedOnboarding = true
-        if settings.recording.startOnLaunch {
+        if settings.app.autoBuffer.enabled {
+            gamesChanged()
+        } else if settings.recording.startOnLaunch {
             startRecording()
         }
     }

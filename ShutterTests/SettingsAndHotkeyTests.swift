@@ -176,3 +176,82 @@ struct SettingsMigrationTests {
         #expect(SettingsStore(defaults: UserDefaults(suiteName: suite)!).hotkeys[.openLibrary] == nil)
     }
 }
+
+@MainActor
+@Suite("Shortcut migration")
+struct ShortcutMigrationTests {
+    @Test func savedSetsFromOneZeroKeepClearedShortcutsAndGainNewOnes() throws {
+        // As 1.0 wrote it: no "cleared" key, Open Shutter removed by the user.
+        let json = """
+        {"bindings":{"saveReplay":{"keyCode":1,"modifiers":6144},"toggleRecording":{"keyCode":15,"modifiers":6144},"openLibrary":{"keyCode":37,"modifiers":6144}}}
+        """
+        let b = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+        #expect(b[.openShutter] == nil, "a shortcut the user cleared stays cleared")
+        #expect(b[.addMarker] == HotkeyBindings.defaults[.addMarker], "new actions get their default")
+        #expect(b.cleared == [.openShutter])
+    }
+
+    @Test func newDefaultIsSkippedWhenItsComboIsTaken() throws {
+        let marker = HotkeyBindings.defaults[.addMarker]!
+        let json = """
+        {"bindings":{"saveReplay":{"keyCode":\(marker.keyCode),"modifiers":\(marker.modifiers)}}}
+        """
+        let b = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+        #expect(b[.addMarker] == nil)
+    }
+
+    @Test func clearingIsRemembered() throws {
+        var b = HotkeyBindings.defaults
+        b[.addMarker] = nil
+        let back = try JSONDecoder().decode(HotkeyBindings.self, from: JSONEncoder().encode(b))
+        #expect(back[.addMarker] == nil)
+        #expect(back[.saveReplay] == HotkeyBindings.defaults[.saveReplay])
+    }
+}
+
+@MainActor
+@Suite("Game detection")
+struct GameDetectionTests {
+    func fakeApp(_ name: String, in dir: URL, category: String?) throws -> URL {
+        let app = dir.appendingPathComponent("\(name).app")
+        let contents = app.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        var plist: [String: Any] = ["CFBundleIdentifier": "test.\(name)", "CFBundleName": name]
+        if let category { plist["LSApplicationCategoryType"] = category }
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        return app
+    }
+
+    @Test func recognizesGamesByCategoryAndLibrary() throws {
+        let dir = TestMedia.tempDir()
+        #expect(GameDetector.looksLikeGame(id: "a", at: try fakeApp("Arcade", in: dir, category: "public.app-category.games")))
+        #expect(GameDetector.looksLikeGame(id: "b", at: try fakeApp("Shooter", in: dir, category: "public.app-category.action-games")))
+        #expect(!GameDetector.looksLikeGame(id: "c", at: try fakeApp("Notes", in: dir, category: "public.app-category.productivity")))
+        #expect(!GameDetector.looksLikeGame(id: "d", at: try fakeApp("Plain", in: dir, category: nil)))
+
+        let steam = dir.appendingPathComponent("steamapps/common/Hades", isDirectory: true)
+        try FileManager.default.createDirectory(at: steam, withIntermediateDirectories: true)
+        #expect(GameDetector.looksLikeGame(id: "e", at: try fakeApp("Hades", in: steam, category: nil)))
+    }
+
+    @Test func launchersAreNotGames() throws {
+        let dir = TestMedia.tempDir()
+        let steam = try fakeApp("Steam", in: dir, category: "public.app-category.games")
+        #expect(!GameDetector.looksLikeGame(id: "com.valvesoftware.steam", at: steam))
+    }
+
+    @Test func userChoicesOverrideDetection() throws {
+        let settings = SettingsStore(defaults: UserDefaults(suiteName: "ShutterTests.\(UUID().uuidString)")!)
+        let detector = GameDetector(settings: settings)
+        let dir = TestMedia.tempDir()
+        let game = try fakeApp("Arcade", in: dir, category: "public.app-category.games")
+        let tool = try fakeApp("Emulator", in: dir, category: nil)
+        #expect(detector.isGame(id: "test.Arcade", url: game))
+        settings.app.autoBuffer.excluded["test.Arcade"] = "Arcade"
+        #expect(!detector.isGame(id: "test.Arcade", url: game))
+        #expect(!detector.isGame(id: "test.Emulator", url: tool))
+        settings.app.autoBuffer.extraGames["test.Emulator"] = "Emulator"
+        #expect(detector.isGame(id: "test.Emulator", url: tool))
+    }
+}

@@ -82,6 +82,43 @@ struct ReplayBufferTests {
         #expect(leftovers.isEmpty, "temp files left behind: \(leftovers)")
     }
 
+    @Test func bothSourcesAreAlsoStoredAsSeparateDisabledTracks() async throws {
+        let buffer = ReplayBuffer(maxSeconds: 30)
+        for chunk in TestMedia.sineChunks(seconds: 4) {
+            buffer.appendAudio(chunk, format: AudioFormat(sampleRate: 48_000, channels: 2), track: .system)
+        }
+        for chunk in TestMedia.sineChunks(seconds: 4, rate: 44_100, channels: 1, frequency: 880) {
+            buffer.appendAudio(chunk, format: AudioFormat(sampleRate: 44_100, channels: 1), track: .microphone)
+        }
+        try TestMedia.encode(into: buffer, seconds: 4)
+        let snap = try #require(buffer.snapshot(seconds: 3, end: buffer.latestVideoPTS! + CMTime(value: 1, timescale: 30)))
+        let url = TestMedia.tempDir().appendingPathComponent("stems.mp4")
+        let clip = try await ClipWriter.write(snap, to: url, microphoneGain: 1, frameRate: 30)
+
+        #expect(clip.audioStems == [.system, .microphone])
+        #expect(clip.start == snap.start)
+        let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio)
+        #expect(tracks.count == 3)
+        var enabled: [Bool] = []
+        for track in tracks { enabled.append(try await track.load(.isEnabled)) }
+        #expect(enabled == [true, false, false], "only the mix should play by default")
+        let probe = try await TestMedia.probe(url)
+        #expect(abs(probe.duration - snap.duration) < 0.1)
+    }
+
+    @Test func singleSourceWritesOneTrack() async throws {
+        let buffer = ReplayBuffer(maxSeconds: 30)
+        for chunk in TestMedia.sineChunks(seconds: 4) {
+            buffer.appendAudio(chunk, format: AudioFormat(sampleRate: 48_000, channels: 2), track: .system)
+        }
+        try TestMedia.encode(into: buffer, seconds: 4)
+        let snap = try #require(buffer.snapshot(seconds: 3, end: buffer.latestVideoPTS! + CMTime(value: 1, timescale: 30)))
+        let url = TestMedia.tempDir().appendingPathComponent("single.mp4")
+        let clip = try await ClipWriter.write(snap, to: url, microphoneGain: 1, frameRate: 30)
+        #expect(clip.audioStems == nil)
+        #expect(try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).count == 1)
+    }
+
     @Test func savingWhileBufferKeepsRecording() async throws {
         let dir = TestMedia.tempDir()
         let buffer = ReplayBuffer(maxSeconds: 30)

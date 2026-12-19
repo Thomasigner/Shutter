@@ -125,6 +125,10 @@ final class MenuBarController: NSObject {
         save.target = self
         save.isEnabled = model.status.isBuffering
         menu.addItem(save)
+        let marker = NSMenuItem(title: "Add Marker", action: #selector(addMarker), keyEquivalent: "")
+        marker.target = self
+        marker.isEnabled = model.status.isBuffering
+        menu.addItem(marker)
         let toggle = NSMenuItem(title: model.status.state == .idle ? "Start Replay Buffer" : "Stop Replay Buffer",
                                 action: #selector(toggleRecording), keyEquivalent: "")
         toggle.target = self
@@ -141,6 +145,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func saveReplay() { model.saveReplay() }
+    @objc private func addMarker() { model.addMarker() }
     @objc private func toggleRecording() { model.toggleRecording() }
     @objc private func openMain() { openWindow?(nil) }
 }
