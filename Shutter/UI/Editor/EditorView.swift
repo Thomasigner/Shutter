@@ -87,6 +87,9 @@ struct EditorView: View {
             editor.persist = { [library = model.library, id = editor.clipID] project in
                 library.saveProject(project, for: id)
             }
+            editor.persistMarkers = { [store = model.store, id = editor.clipID] markers in
+                store.update(id) { $0.markers = markers.isEmpty ? nil : markers }
+            }
             await editor.load()
             focused = true
         }
@@ -112,6 +115,15 @@ struct EditorView: View {
         .onKeyPress(characters: CharacterSet(charactersIn: "io")) { press in
             guard !isEditingText else { return .ignored }
             if press.characters == "i" { editor.setStartAtPlayhead() } else { editor.setEndAtPlayhead() }
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "m[]")) { press in
+            guard !isEditingText else { return .ignored }
+            switch press.characters {
+            case "m": editor.addMarker()
+            case "[": editor.jumpToMarker(forward: false)
+            default: editor.jumpToMarker(forward: true)
+            }
             return .handled
         }
         .onDeleteCommand {

@@ -31,6 +31,7 @@ final class EditorModel {
     let clipID: UUID
     let url: URL
     let clipName: String
+    let audioStems: [AudioTrack]?
 
     private(set) var project: EditProject
     var tool: EditorTool = .trim {
@@ -51,6 +52,10 @@ final class EditorModel {
     private(set) var scrubImage: CGImage?
     private(set) var canUndo = false
     private(set) var canRedo = false
+    /// One entry per editable audio track: its stem, or nil for mixed audio. Empty when silent.
+    private(set) var audioLayout: [AudioTrack?] = []
+    /// Source seconds, sorted.
+    private(set) var markers: [Double]
 
     var exportProgress: Double?
     var exportError: String?
@@ -60,9 +65,12 @@ final class EditorModel {
 
     @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored var persist: ((EditProject) -> Void)?
+    @ObservationIgnored var persistMarkers: (([Double]) -> Void)?
     @ObservationIgnored private let preview: PreviewState
     @ObservationIgnored private var builtSegments: [TimeSegment] = []
     @ObservationIgnored private var builtConfiguration: AVVideoComposition.Configuration?
+    @ObservationIgnored private var builtAudioTracks: [(id: CMPersistentTrackID, stem: AudioTrack?)] = []
+    @ObservationIgnored private var unmutedVolumes: [AudioTrack?: Double] = [:]
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var undoStack: [EditProject] = []
     @ObservationIgnored private var redoStack: [EditProject] = []
@@ -80,6 +88,8 @@ final class EditorModel {
         clipID = clip.id
         url = clip.url
         clipName = clip.name
+        audioStems = clip.audioStems
+        markers = (clip.markers ?? []).sorted()
         let project = clip.project ?? EditProject(duration: clip.duration)
         self.project = project
         preview = PreviewState(project: project)
@@ -90,6 +100,7 @@ final class EditorModel {
     var sourceSize: CGSize { source?.naturalSize ?? CGSize(width: 1920, height: 1080) }
     var frameDuration: Double { 1 / Double(source?.frameRate ?? 30) }
     var selectedText: TextOverlay? { project.texts.first { $0.id == selectedTextID } }
+    var stems: [AudioTrack] { audioLayout.compactMap { $0 } }
 
     // MARK: Lifecycle
 
@@ -97,6 +108,7 @@ final class EditorModel {
         do {
             let source = try await EditSource.load(url)
             self.source = source
+            audioLayout = source.audioInputs(stems: audioStems).map(\.stem)
             // A clip edited before its file changed length (shouldn't happen, but files can be replaced).
             if abs(project.sourceDuration - source.duration) > 0.05 {
                 Log.editor.notice("Source duration changed; resetting timing")
@@ -187,6 +199,10 @@ final class EditorModel {
         preview.update(project: next, showFullFrame: tool == .crop)
         if let id = selectedSegmentID, !next.segments.contains(where: { $0.id == id }) { selectedSegmentID = nil }
         if let id = selectedTextID, !next.texts.contains(where: { $0.id == id }) { selectedTextID = nil }
+
+        if old.gameVolume != next.gameVolume || old.micVolume != next.micVolume {
+            player.currentItem?.audioMix = CompositionBuilder.audioMix(for: builtAudioTracks, project: next)
+        }
 
         let timingChanged = old.segments != next.segments
         let cropChanged = old.crop != next.crop
@@ -291,6 +307,40 @@ final class EditorModel {
         apply { $0.texts.removeAll { $0.id == id } }
     }
 
+    /// `stem` nil means the clip's only (mixed) audio.
+    func setVolume(_ v: Double, for stem: AudioTrack?) {
+        apply(coalesce: "volume-\(stem?.rawValue ?? "mix")") { $0.setVolume(v, for: stem) }
+    }
+
+    func toggleMute(_ stem: AudioTrack?) {
+        let v = project.volume(for: stem)
+        if v > 0 { unmutedVolumes[stem] = v }
+        let next = v > 0 ? 0 : unmutedVolumes[stem] ?? 1
+        apply { $0.setVolume(next, for: stem) }
+    }
+
+    // MARK: Markers
+
+    func addMarker() {
+        let s = currentSource
+        guard !markers.contains(where: { abs($0 - s) < 0.05 }) else { return }
+        setMarkers(markers + [s])
+    }
+
+    func removeMarker(_ t: Double) {
+        setMarkers(markers.filter { $0 != t })
+    }
+
+    func jumpToMarker(forward: Bool) {
+        guard let m = project.marker(in: markers, from: currentSource, forward: forward) else { return }
+        seek(toSource: m)
+    }
+
+    private func setMarkers(_ new: [Double]) {
+        markers = new.sorted()
+        persistMarkers?(markers)
+    }
+
     // MARK: Playback
 
     func togglePlay() {
@@ -350,10 +400,10 @@ final class EditorModel {
         exportError = nil
         exportedURL = nil
         exportProgress = 0
-        let project = project, source = url
+        let project = project, source = url, stems = audioStems
         exportTask = Task {
             do {
-                try await VideoExporter.export(source: source, project: project, settings: settings, to: destination) { p in
+                try await VideoExporter.export(source: source, project: project, settings: settings, to: destination, stems: stems) { p in
                     Task { @MainActor in
                         if let current = self.exportProgress, p > current { self.exportProgress = p }
                     }
@@ -405,12 +455,16 @@ final class EditorModel {
         preview.update(project: project, showFullFrame: fullFrame)
         let wasPlaying = isPlaying
         do {
-            let built = try await CompositionBuilder.build(source: source, project: project, renderSize: size, preview: preview)
+            let built = try await CompositionBuilder.build(source: source, project: project, renderSize: size,
+                                                           preview: preview, stems: audioStems)
             guard !Task.isCancelled else { return }
             let item = AVPlayerItem(asset: built.composition)
             item.videoComposition = built.videoComposition
+            // Volumes may have moved while building.
+            item.audioMix = CompositionBuilder.audioMix(for: built.audioTracks, project: project)
             builtSegments = project.segments
             builtConfiguration = built.configuration
+            builtAudioTracks = built.audioTracks
             renderSize = size
             let kept = project.nearestKeptSource(currentSource)
             let t = Self.outputTime(forSource: kept, segments: builtSegments) ?? 0

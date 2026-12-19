@@ -1,13 +1,15 @@
 import SwiftUI
 
 /// Source-time timeline: the thumbnail strip spans the whole recording, kept sections are framed
-/// with draggable edges, removed ranges are dimmed, and text overlays sit in lanes underneath.
+/// with draggable edges, removed ranges are dimmed, text overlays sit in lanes underneath, and
+/// markers are flagged above.
 struct TimelineView: View {
     let editor: EditorModel
 
     private let stripHeight: CGFloat = 58
     private let laneHeight: CGFloat = 7
     private let laneSpacing: CGFloat = 4
+    private let markerHeight: CGFloat = 12
 
     var body: some View {
         let lanes = CGFloat(editor.project.texts.count)
@@ -17,11 +19,19 @@ struct TimelineView: View {
             }
             .frame(height: 16)
 
+            if !editor.markers.isEmpty {
+                GeometryReader { geo in
+                    markerFlags(width: geo.size.width)
+                }
+                .frame(height: markerHeight)
+            }
+
             GeometryReader { geo in
                 let width = geo.size.width
                 ZStack(alignment: .topLeading) {
                     strip(width: width)
                     removedRanges(width: width)
+                    markerLines(width: width)
                     ForEach(Array(editor.project.segments.enumerated()), id: \.element.id) { index, segment in
                         SegmentFrame(editor: editor, segment: segment, index: index, width: width, height: stripHeight)
                     }
@@ -69,6 +79,41 @@ struct TimelineView: View {
                 }
                 .frame(width: max(0, (gap.upperBound - gap.lowerBound) / d * width), height: stripHeight)
                 .offset(x: gap.lowerBound / d * width)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func markerFlags(width: CGFloat) -> some View {
+        let d = max(editor.project.sourceDuration, 0.001)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(editor.markers.enumerated()), id: \.offset) { i, t in
+                let kept = editor.project.outputTime(forSource: t) != nil
+                MarkerFlag()
+                    .fill(Color.orange.opacity(kept ? 1 : 0.45))
+                    .frame(width: 9, height: markerHeight)
+                    .contentShape(.rect.inset(by: -4))
+                    .offset(x: t / d * width - 4.5)
+                    .onTapGesture { editor.seek(toSource: t) }
+                    .contextMenu {
+                        Button("Remove Marker", role: .destructive) { editor.removeMarker(t) }
+                    }
+                    .help("Marker \(i + 1), \(Format.preciseDuration(t))")
+                    .accessibilityElement()
+                    .accessibilityLabel("Marker \(i + 1), \(Format.preciseDuration(t))")
+                    .accessibilityAddTraits(.isButton)
+            }
+        }
+        .frame(width: width, height: markerHeight, alignment: .topLeading)
+    }
+
+    private func markerLines(width: CGFloat) -> some View {
+        let d = max(editor.project.sourceDuration, 0.001)
+        return ForEach(Array(editor.markers.enumerated()), id: \.offset) { _, t in
+            Rectangle()
+                .fill(Color.orange.opacity(editor.project.outputTime(forSource: t) != nil ? 0.9 : 0.4))
+                .frame(width: 1.5, height: stripHeight)
+                .shadow(color: .black.opacity(0.4), radius: 0.5)
+                .offset(x: t / d * width - 0.75)
                 .allowsHitTesting(false)
         }
     }
@@ -194,6 +239,20 @@ private struct SegmentFrame: View {
                     }
             )
             .help(leading ? "Drag to trim the start" : "Drag to trim the end")
+    }
+}
+
+/// A marker tab pointing down at its time.
+private struct MarkerFlag: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - r.width / 2))
+            p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.minX, y: r.maxY - r.width / 2))
+            p.closeSubpath()
+        }
     }
 }
 
