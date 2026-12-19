@@ -241,7 +241,9 @@ private struct ReleaseNotes: View {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))) }
             paragraph = []
         }
-        for raw in markdown.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
+        // GitHub renders inline HTML such as <kbd>; this view doesn't, so keep just the text.
+        let plain = markdown.replacingOccurrences(of: "<[^>\n]+>", with: "", options: .regularExpression)
+        for raw in plain.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty {
                 flush()
