@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2 — December 2026
+
+### Fixed
+- Screen Recording and microphone permission no longer get lost when Shutter updates. macOS ties
+  those permissions to the app's signature, and earlier builds had a signature that changed with
+  every version, so after an update System Settings still showed Shutter as allowed while macOS
+  ignored it. Releases are now signed with a stable certificate.
+- When permission is missing, Shutter explains how to reset an entry that looks on but isn't.
+
+
 ## 1.1.1 — December 2026
 
 ### Fixed

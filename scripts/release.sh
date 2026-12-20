@@ -50,6 +50,23 @@ xcodebuild -project "$root/Shutter.xcodeproj" -scheme Shutter -configuration Rel
     -destination 'generic/platform=macOS' -derivedDataPath "$work/dd" -quiet build
 
 app=$work/dd/Build/Products/Release/Shutter.app
+
+# macOS ties Screen Recording and microphone permission to the signature's designated requirement.
+# An ad-hoc signature changes with every build, so permissions would be lost on each update; a
+# stable certificate keeps them. Set SHUTTER_SIGNING_IDENTITY to use a different one.
+identity=${SHUTTER_SIGNING_IDENTITY:-Shutter Release}
+if ! security find-certificate -c "$identity" >/dev/null 2>&1; then
+    echo "No signing certificate named '$identity' in the keychain." >&2
+    exit 1
+fi
+codesign --force --options runtime --timestamp=none \
+    --entitlements "$root/Shutter/Shutter.entitlements" --sign "$identity" "$app"
+codesign --verify --strict "$app"
+if ! codesign -dr - "$app" 2>&1 | grep -q 'certificate'; then
+    echo "The app isn't signed with a certificate; permissions wouldn't survive updates." >&2
+    exit 1
+fi
+
 built=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 if [[ $built != "$version" ]]; then
     echo "The build is version $built, not $version. Update MARKETING_VERSION in the project first." >&2

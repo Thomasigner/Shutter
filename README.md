@@ -201,7 +201,10 @@ ShutterTests/    Unit and integration tests
 
 ## Releasing
 
-Releases are signed so the built-in updater can trust them. `scripts/release.sh 1.2.0 notes.md`
+Releases are signed twice. The app itself is code-signed with a stable certificate ("Shutter
+Release", in the login keychain; override with `SHUTTER_SIGNING_IDENTITY`), because macOS ties
+Screen Recording and microphone permission to the signature and an ad-hoc signature changes with
+every build. The zip is also signed so the built-in updater can trust it. `scripts/release.sh 1.2.0 notes.md`
 builds a Release copy, zips it, signs the zip with the Ed25519 key in
 `~/.config/shutter/update-signing-key`, and publishes `Shutter.zip` and `Shutter.zip.sig` on
 GitHub. Every release needs both files, or the updater won't offer it.
