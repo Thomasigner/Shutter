@@ -61,6 +61,38 @@ final class PermissionManager {
         refresh()
     }
 
+    /// Clears Shutter's own entry and asks again. Needed when System Settings shows Shutter as
+    /// allowed but macOS refuses it: the stored entry belongs to an older build's signature, and
+    /// toggling the switch doesn't replace it.
+    func resetScreenRecording() {
+        resetEntry("ScreenCapture")
+        requestedScreenRecording = true
+        if !CGRequestScreenCaptureAccess() {
+            open(.screenRecording)
+        }
+        refresh()
+    }
+
+    func resetMicrophone() async {
+        resetEntry("Microphone")
+        _ = await AVCaptureDevice.requestAccess(for: .audio)
+        refresh()
+    }
+
+    private func resetEntry(_ service: String) {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        tool.arguments = ["reset", service, id]
+        do {
+            try tool.run()
+            tool.waitUntilExit()
+            Log.permissions.notice("Reset \(service, privacy: .public) permission (exit \(tool.terminationStatus))")
+        } catch {
+            Log.permissions.error("Couldn't reset \(service, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     func open(_ pane: Pane) {
         NSWorkspace.shared.open(pane.url)
     }

@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        if AppMover.offerMoveIfNeeded() { return }
+
         let model = Self.makeModel()
         let windows = WindowManager(model: model)
         let menuBar = MenuBarController(model: model)

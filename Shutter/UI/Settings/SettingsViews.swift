@@ -382,12 +382,13 @@ private struct PermissionSettings: View {
                     granted: p.screenRecording,
                     action: ("Open Settings", { p.requestScreenRecording() })
                 )
-                if p.requestedScreenRecording && !p.screenRecording {
+                if !p.screenRecording {
                     HStack {
-                        Text("Already turned it on? macOS sometimes applies it only after Shutter restarts.")
+                        Text("Shows as on in System Settings but still not working? Reset Shutter's entry and allow it again, then relaunch if asked.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
+                        Button("Reset and Ask Again") { p.resetScreenRecording() }.controlSize(.small)
                         Button("Relaunch") { p.relaunch() }.controlSize(.small)
                     }
                 }
@@ -397,6 +398,15 @@ private struct PermissionSettings: View {
                     granted: p.microphoneGranted,
                     action: ("Allow", { Task { await p.requestMicrophone() } })
                 )
+                if p.microphone == .denied {
+                    HStack {
+                        Text("Allowed in System Settings but still showing as off? Reset the entry and allow it again.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Reset and Ask Again") { Task { await p.resetMicrophone() } }.controlSize(.small)
+                    }
+                }
                 PermissionRow(
                     symbol: "command", title: "Global Shortcuts",
                     detail: "No permission needed. Shutter uses the system's hotkey registration, not keyboard monitoring.",

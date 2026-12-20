@@ -106,11 +106,14 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 380)
-                if model.permissions.requestedScreenRecording {
-                    Button("Already allowed? Relaunch Shutter") { model.permissions.relaunch() }
-                        .buttonStyle(.link)
-                        .font(.caption)
+                HStack(spacing: 16) {
+                    Button("Already allowed? Reset and ask again") { model.permissions.resetScreenRecording() }
+                    if model.permissions.requestedScreenRecording {
+                        Button("Relaunch Shutter") { model.permissions.relaunch() }
+                    }
                 }
+                .buttonStyle(.link)
+                .font(.caption)
             }
         }
     }

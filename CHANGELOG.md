@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.3 — December 2026
+
+### Fixed
+- **"Needs permission" even though Shutter is allowed.** macOS keeps a permission entry tied to
+  the signature of the version you first allowed, and switching it off and on doesn't refresh it.
+  The new **Reset and Ask Again** button (in Recording, the menu bar, setup and Settings ›
+  Permissions) clears Shutter's own entry and asks again.
+- **Running from Downloads.** When Shutter is opened from a download, macOS runs it from a hidden
+  read-only copy where it can't update itself. Shutter now offers to move itself into Applications.
+
+
 ## 1.1.2 — December 2026
 
 ### Fixed

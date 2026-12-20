@@ -53,7 +53,7 @@ final class RecorderStatus {
     var detail: String? {
         switch state {
         case .failed(let message): "\(message) Retrying automatically."
-        case .permissionDenied: "Turn on Shutter in System Settings › Privacy & Security › Screen & System Audio Recording. If it's already on, select it, remove it with −, and add it again."
+        case .permissionDenied: "Turn on Shutter in System Settings › Privacy & Security › Screen & System Audio Recording. If it's already on, choose Reset and Ask Again."
         default: nil
         }
     }

@@ -141,6 +141,9 @@ struct RecordingView: View {
                     if status.state == .permissionDenied {
                         Button("Open System Settings") { model.permissions.requestScreenRecording() }
                             .buttonStyle(.glassProminent)
+                        Button("Reset and Ask Again") { model.permissions.resetScreenRecording() }
+                            .buttonStyle(.glass)
+                            .help("Use this if Shutter already shows as allowed in System Settings")
                     } else {
                         Button {
                             model.saveReplay()

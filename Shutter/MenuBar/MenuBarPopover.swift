@@ -53,8 +53,12 @@ struct MenuBarPopover: View {
             case .permissionDenied:
                 Text("Shutter needs Screen Recording permission to buffer your screen.")
                     .font(.callout)
-                Button("Open System Settings") { model.permissions.requestScreenRecording() }
-                    .controlSize(.small)
+                HStack {
+                    Button("Open System Settings") { model.permissions.requestScreenRecording() }
+                    Button("Reset and Ask Again") { model.permissions.resetScreenRecording() }
+                        .help("Use this if Shutter already shows as allowed in System Settings")
+                }
+                .controlSize(.small)
             case .failed(let message):
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.callout)
