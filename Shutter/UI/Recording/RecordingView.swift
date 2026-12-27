@@ -389,7 +389,7 @@ private struct AutomaticSection: View {
             Text("Game Mode")
         } footer: {
             if auto.enabled {
-                Text("Games are recognized by their App Store category or by being in a Steam, Epic or GOG library. Add anything Shutter misses.")
+                Text("Shutter knows popular games like Roblox, Minecraft and League of Legends, and recognizes others by their App Store category or by being in a Steam, Epic or GOG library. Add anything Shutter misses.")
             }
         }
     }

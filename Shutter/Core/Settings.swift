@@ -172,6 +172,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var discordLimitMB = 10
     var checkForUpdates = true
     var skippedVersion: String?
+    var discord = DiscordSettings()
 }
 
 /// Buffer only while a game is running.

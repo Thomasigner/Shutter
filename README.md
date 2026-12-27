@@ -46,6 +46,8 @@ No Electron, no background services, no account, no uploads. Your recordings nev
 - Global shortcuts that work in any app, including fullscreen games, with no extra permissions
 - A small confirmation the moment you save, shown over fullscreen apps too
 - Pauses while your Mac sleeps or the screen turns off, and picks up on its own afterwards
+- Optional Discord status that shows the game you're playing, with your own title, text and icon
+  (needs a free Discord Application ID)
 - Updates itself: new versions are checked daily, verified, and installed with one click
 - Copes with displays being plugged in or removed, closed windows, and permission changes
 
@@ -111,8 +113,13 @@ taken by another action, by macOS, or by another app.
 ## Privacy
 
 Recordings never leave your Mac. They're kept in memory until you save, then written to
-`~/Movies/Shutter`. The only network request Shutter makes is a once-a-day check of this
-repository's latest release on GitHub, which you can turn off in **Settings › General**. Clip details live in `~/Library/Application Support/Shutter`. While
+`~/Movies/Shutter`. The only network request Shutter makes on its own is a once-a-day check of this
+repository's latest release on GitHub, which you can turn off in **Settings › General**.
+
+The Discord status is off unless you turn it on. When it's on, Shutter gives the Discord app on
+your Mac the name of the game you're playing, when you started, and the text and icon you chose,
+and Discord shows them to whoever can see your profile. Clips and recordings are never part of
+it. Opening **Settings › Discord** loads the icon in the preview from the internet. Clip details live in `~/Library/Application Support/Shutter`. While
 Shutter is buffering, macOS shows its usual screen recording indicator in the menu bar, so you
 always know when capture is on. Turning the buffer off also throws away anything that was
 buffered.
@@ -194,6 +201,7 @@ Shutter/
   Hotkeys/       Global shortcuts
   Permissions/   Screen Recording and microphone access
   MenuBar/       Menu bar item and popover
+  Discord/       Optional status shown in Discord
   Updates/       Checking, verifying and installing new versions
   UI/            SwiftUI views
 ShutterTests/    Unit and integration tests

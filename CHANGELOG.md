@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 — December 2026
+
+### New
+- **Discord status.** Shutter can show the game you're playing on your Discord profile, with its
+  artwork and time played. It's off by default. Choose the title, text and icon in Settings ›
+  Discord. It needs the Application ID of a Discord application, which is free to create.
+
+### Improved
+- Games are recognized by their real names, including Roblox, League of Legends and Minecraft:
+  Java Edition. Launchers and Roblox Studio no longer count as games in Game Mode.
+
 ## 1.1.3 — December 2026
 
 ### Fixed

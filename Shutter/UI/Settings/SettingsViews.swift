@@ -11,6 +11,7 @@ struct SettingsDetail: View {
             case .shortcuts: ShortcutSettings()
             case .storage: StorageSettings()
             case .export: ExportDefaults()
+            case .discord: DiscordSettingsView()
             case .permissions: PermissionSettings()
             case .about: AboutView()
             }

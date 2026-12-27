@@ -138,7 +138,16 @@ bundle identifier and version, moves the running copy to the Trash and the new o
 place (putting the old one back if that fails), then relaunches once the old process has exited.
 It waits while a clip is being saved or an export is running.
 
-## 7. Module map
+## 7. Discord status
+
+`GameDetector` names the running game from its app, its Steam folder, or for Minecraft: Java
+Edition the arguments of its `java` process. `DiscordPresence` turns that and the user's settings
+into an activity and `DiscordClient` sends it to the Discord app over its local socket
+(`discord-ipc-0` to `-9` in the temporary folder). There is no login or token. The activity is
+sent again every 20 seconds, which brings it back if Discord is restarted, and Discord removes it
+when the socket closes.
+
+## 8. Module map
 
 ```
 App/          AppDelegate, AppModel (composition root), WindowManager, MainMenu
@@ -150,6 +159,7 @@ Editor/       EditProject, CompositionBuilder, TextRenderer, VideoExporter
 Hotkeys/      KeyCombo, HotkeyManager, SystemShortcuts
 Permissions/  PermissionManager
 MenuBar/      MenuBarController, MenuBarPopover
+Discord/      DiscordSettings, DiscordActivity, DiscordClient, DiscordPresence
 Updates/      AppVersion, UpdateFeed, UpdateInstaller, Updater
 UI/           Main window (sidebar), Library, Player, Editor, Recording, Settings, Onboarding
 ```

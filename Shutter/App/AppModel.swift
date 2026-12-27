@@ -4,7 +4,7 @@ import CoreMedia
 import Observation
 
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
-    case general, shortcuts, storage, export, permissions, about
+    case general, shortcuts, storage, export, discord, permissions, about
 
     var id: String { rawValue }
     var title: String {
@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: "Shortcuts"
         case .storage: "Storage"
         case .export: "Export"
+        case .discord: "Discord"
         case .permissions: "Permissions"
         case .about: "About"
         }
@@ -24,6 +25,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: "command"
         case .storage: "internaldrive"
         case .export: "square.and.arrow.up"
+        case .discord: "gamecontroller"
         case .permissions: "lock.shield"
         case .about: "info.circle"
         }
@@ -65,6 +67,7 @@ final class AppModel {
     let hotkeys = HotkeyManager()
     let navigation = NavigationModel()
     let games: GameDetector
+    let discord: DiscordPresence
     @ObservationIgnored let recorder: ReplayRecorder
     @ObservationIgnored private var autoStarted = false
     @ObservationIgnored private var autoStopTask: Task<Void, Never>?
@@ -85,6 +88,7 @@ final class AppModel {
         library = ClipLibrary(store: store, settings: settings, supportDirectory: supportDirectory)
         storage = StorageMonitor(store: store, settings: settings)
         games = GameDetector(settings: settings)
+        discord = DiscordPresence(settings: settings, games: games)
 
         let status = status
         recorder = ReplayRecorder(settings: settings.recording) { event in
@@ -110,9 +114,12 @@ final class AppModel {
                 self?.games.refresh()
                 self?.gamesChanged()
             }
+            if old.discord != new.discord { self?.discord.update() }
         }
         games.onChange = { [weak self] _ in self?.gamesChanged() }
+        games.onCurrentChange = { [weak self] in self?.discord.update() }
         games.start()
+        discord.update()
         Updater.shared.start(settings: settings) { [weak self] in
             (self?.status.isSaving ?? false) || Activity.exports.isActive
         }
